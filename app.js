@@ -113,6 +113,68 @@ const SoundFX = {
   }
 };
 
+function animateSwapChips(memberA, memberB, durationMs = 480) {
+  return new Promise((resolve) => {
+    const layer = document.getElementById('flyingCardLayer');
+    const elA = document.getElementById('member-item-' + memberA.id);
+    const elB = document.getElementById('member-item-' + memberB.id);
+
+    if (!layer || !elA || !elB || typeof HTMLElement.prototype.animate !== 'function') {
+      resolve();
+      return;
+    }
+
+    const rectA = elA.getBoundingClientRect();
+    const rectB = elB.getBoundingClientRect();
+    const ax = rectA.left + rectA.width / 2;
+    const ay = rectA.top + rectA.height / 2;
+    const bx = rectB.left + rectB.width / 2;
+    const by = rectB.top + rectB.height / 2;
+
+    const createFlight = (label, fromX, fromY, toX, toY, arcOffsetY) => {
+      const chip = document.createElement('div');
+      chip.className = 'flying-student-chip';
+      chip.textContent = '🔄 ' + label;
+      layer.appendChild(chip);
+
+      const midX = (fromX + toX) / 2;
+      const midY = (fromY + toY) / 2 + arcOffsetY;
+
+      const anim = chip.animate([
+        {
+          transform: `translate(${fromX}px, ${fromY}px) translate(-50%, -50%) scale(0.95)`,
+          opacity: 0.95
+        },
+        {
+          transform: `translate(${midX}px, ${midY}px) translate(-50%, -50%) scale(1.12)`,
+          opacity: 1,
+          offset: 0.5
+        },
+        {
+          transform: `translate(${toX}px, ${toY}px) translate(-50%, -50%) scale(0.95)`,
+          opacity: 0.35
+        }
+      ], {
+        duration: durationMs,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'forwards'
+      });
+
+      return new Promise((done) => {
+        anim.onfinish = () => {
+          chip.remove();
+          done();
+        };
+      });
+    };
+
+    Promise.all([
+      createFlight(memberA.nama, ax, ay, bx, by, -44),
+      createFlight(memberB.nama, bx, by, ax, ay, 44)
+    ]).then(() => resolve());
+  });
+}
+
 document.addEventListener('alpine:init', () => {
   Alpine.store('kp', {
     activeTab: 'wheel',
@@ -142,6 +204,7 @@ document.addEventListener('alpine:init', () => {
     pendingRevealQueue: [],
     revealAbortFlag: false,
     swapSelection: null,
+    isSwappingMembers: false,
 
     isAdminOpen: false,
     isAdminLoading: false,
@@ -476,8 +539,8 @@ document.addEventListener('alpine:init', () => {
       return this.swapSelection.teamIdx === teamIdx && this.swapSelection.memberIdx === memberIdx;
     },
 
-    handleMemberClickForSwap(teamIdx, memberIdx) {
-      if (this.isRevealingTeams) return;
+    async handleMemberClickForSwap(teamIdx, memberIdx) {
+      if (this.isRevealingTeams || this.isSwappingMembers) return;
       const clickedMember = this.teams[teamIdx].members[memberIdx];
       if (!clickedMember) return;
 
@@ -505,14 +568,29 @@ document.addEventListener('alpine:init', () => {
         return;
       }
 
-      const firstTeam = this.teams[this.swapSelection.teamIdx];
+      const firstTeamIdx = this.swapSelection.teamIdx;
+      const firstMemberIdx = this.swapSelection.memberIdx;
+      const firstTeam = this.teams[firstTeamIdx];
       const secondTeam = this.teams[teamIdx];
-      const firstMember = firstTeam.members[this.swapSelection.memberIdx];
+      const firstMember = firstTeam.members[firstMemberIdx];
 
-      firstTeam.members.splice(this.swapSelection.memberIdx, 1, clickedMember);
+      this.isSwappingMembers = true;
+      this.swapSelection = null;
+      SoundFX.playTick(this.soundEnabled);
+
+      await animateSwapChips(firstMember, clickedMember, 480);
+
+      firstTeam.members.splice(firstMemberIdx, 1, clickedMember);
       secondTeam.members.splice(memberIdx, 1, firstMember);
 
-      this.swapSelection = null;
+      this.activeHighlightTeam = secondTeam.teamNumber;
+      setTimeout(() => {
+        if (this.activeHighlightTeam === secondTeam.teamNumber) {
+          this.activeHighlightTeam = null;
+        }
+      }, 320);
+
+      this.isSwappingMembers = false;
       SoundFX.playLand(this.soundEnabled);
       this.showToast(`Berhasil menukar ${firstMember.nama} ↔ ${clickedMember.nama}`, 'success');
     },
