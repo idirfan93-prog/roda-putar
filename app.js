@@ -239,7 +239,7 @@ document.addEventListener('alpine:init', () => {
           this.showToast((json && json.message) || 'PIN salah.', 'error');
         }
       } catch (err) {
-        this.showToast('Gagal memverifikasi PIN.', 'error');
+        this.showToast(err.message || 'Gagal memverifikasi PIN.', 'error');
       } finally {
         this.isAdminLoading = false;
       }
@@ -427,7 +427,7 @@ document.addEventListener('alpine:init', () => {
       store.isSpinning = true;
       store.winnerStudent = null;
 
-      const durationMs = Math.max(2, Math.min(15, Number(store.spinDuration) || 6)) * 1000;
+      const durationMs = Math.max(2, Math.min(120, Number(store.spinDuration) || 6)) * 1000;
       const extraSpins = Math.max(4, Math.round(durationMs / 850));
       const randomOffset = Math.random() * Math.PI * 2;
       const startAngle = this.currentAngle;
