@@ -232,6 +232,21 @@
             </span>
           </div>
 
+          <div class="mini-speed-box">
+            <div class="mini-speed-head">
+              <label for="teamSpinSpeedRange">⏱️ Jeda per Anak</label>
+              <span class="mini-speed-badge"><strong x-text="$store.kp.teamSpinSeconds.toFixed(1)"></strong> dtk</span>
+            </div>
+            <input
+              id="teamSpinSpeedRange"
+              type="range"
+              min="0.5"
+              max="5"
+              step="0.5"
+              class="arcade-slider mini-slider"
+              x-model.number="$store.kp.teamSpinSeconds">
+          </div>
+
           <div class="mini-wheel-wrapper">
             <div class="mini-wheel-pointer" aria-hidden="true">▼</div>
             <canvas id="teamMiniWheelCanvas" width="320" height="320"></canvas>
