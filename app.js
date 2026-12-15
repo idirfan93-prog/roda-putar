@@ -123,6 +123,9 @@ document.addEventListener('alpine:init', () => {
           this.allStudents = Array.isArray(json.data.students) ? json.data.students : [];
           this.classes = Array.isArray(json.data.classes) ? json.data.classes : [];
           this.selectedClasses = this.selectedClasses.filter((c) => this.classes.includes(c));
+          const activeIdSet = new Set(this.allStudents.map((s) => s.id));
+          this.hiddenIds = this.hiddenIds.filter((id) => activeIdSet.has(id));
+          this.normalizeTeamCount();
           localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify({
             students: this.allStudents,
             classes: this.classes
@@ -131,12 +134,12 @@ document.addEventListener('alpine:init', () => {
           if (forceRefresh) {
             this.showToast(`Data tersinkron (${this.allStudents.length} siswa aktif).`, 'success');
           }
-        } else if (forceRefresh) {
-          this.showToast(json.message || 'Gagal menyinkronkan data.', 'error');
+        } else if (forceRefresh || this.allStudents.length === 0) {
+          this.showToast((json && json.message) || 'Gagal menyinkronkan data.', 'error');
         }
       } catch (err) {
-        if (forceRefresh) {
-          this.showToast('Koneksi ke Google Sheets gagal.', 'error');
+        if (forceRefresh || this.allStudents.length === 0) {
+          this.showToast('Koneksi ke Google Sheets gagal. Cek deployment GAS.', 'error');
         }
       } finally {
         this.isLoading = false;
@@ -159,7 +162,20 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
+    normalizeTeamCount() {
+      const maxTeams = Math.max(2, Math.min(15, this.filteredStudents.length || 15));
+      const parsed = parseInt(this.teamCount, 10);
+      if (isNaN(parsed) || parsed < 2) {
+        this.teamCount = 2;
+      } else if (parsed > maxTeams) {
+        this.teamCount = maxTeams;
+      } else {
+        this.teamCount = parsed;
+      }
+    },
+
     incrementTeams() {
+      this.normalizeTeamCount();
       const maxTeams = Math.max(2, Math.min(15, this.filteredStudents.length));
       if (this.teamCount < maxTeams) {
         this.teamCount++;
@@ -167,6 +183,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     decrementTeams() {
+      this.normalizeTeamCount();
       if (this.teamCount > 2) {
         this.teamCount--;
       }
@@ -178,6 +195,7 @@ document.addEventListener('alpine:init', () => {
         return;
       }
 
+      this.normalizeTeamCount();
       this.isGeneratingTeams = true;
       try {
         const json = await this.postApi({
@@ -193,7 +211,7 @@ document.addEventListener('alpine:init', () => {
           this.showToast((json && json.message) || 'Gagal membagi tim.', 'error');
         }
       } catch (err) {
-        this.showToast('Gagal terhubung ke server pembagi tim.', 'error');
+        this.showToast(err.message || 'Gagal terhubung ke server pembagi tim.', 'error');
       } finally {
         this.isGeneratingTeams = false;
       }
@@ -259,7 +277,7 @@ document.addEventListener('alpine:init', () => {
           this.showToast((json && json.message) || 'Sesi berakhir.', 'error');
         }
       } catch (err) {
-        this.showToast('Gagal memuat daftar siswa admin.', 'error');
+        this.showToast(err.message || 'Gagal memuat daftar siswa admin.', 'error');
       } finally {
         this.isAdminLoading = false;
       }
@@ -334,7 +352,7 @@ document.addEventListener('alpine:init', () => {
           this.showToast((json && json.message) || 'Gagal mengganti PIN.', 'error');
         }
       } catch (err) {
-        this.showToast('Gagal menghubungi server.', 'error');
+        this.showToast(err.message || 'Gagal menghubungi server.', 'error');
       } finally {
         this.isAdminLoading = false;
       }
@@ -424,11 +442,17 @@ document.addEventListener('alpine:init', () => {
       const pool = store.wheelPool;
       if (store.isSpinning || pool.length === 0) return;
 
+      if (this.animFrameId) {
+        cancelAnimationFrame(this.animFrameId);
+        this.animFrameId = null;
+      }
+
       store.isSpinning = true;
       store.winnerStudent = null;
 
-      const durationMs = Math.max(2, Math.min(120, Number(store.spinDuration) || 6)) * 1000;
-      const extraSpins = Math.max(4, Math.round(durationMs / 850));
+      const durationSec = Math.max(2, Math.min(120, Number(store.spinDuration) || 6));
+      const durationMs = durationSec * 1000;
+      const extraSpins = Math.max(5, Math.round(durationSec * 1.4));
       const randomOffset = Math.random() * Math.PI * 2;
       const startAngle = this.currentAngle;
       const targetAngle = startAngle + extraSpins * Math.PI * 2 + randomOffset;
@@ -437,7 +461,7 @@ document.addEventListener('alpine:init', () => {
       const animate = (now) => {
         const elapsed = now - startTime;
         const progress = Math.min(elapsed / durationMs, 1);
-        const eased = 1 - Math.pow(1 - progress, 3);
+        const eased = 1 - Math.pow(1 - progress, 2.2);
 
         this.currentAngle = startAngle + (targetAngle - startAngle) * eased;
         this.drawWheel();
@@ -445,6 +469,7 @@ document.addEventListener('alpine:init', () => {
         if (progress < 1) {
           this.animFrameId = requestAnimationFrame(animate);
         } else {
+          this.animFrameId = null;
           this.currentAngle = this.currentAngle % (Math.PI * 2);
           store.isSpinning = false;
           this.resolveWinner(pool);
@@ -467,6 +492,11 @@ document.addEventListener('alpine:init', () => {
     },
 
     resetWheelPool() {
+      if (this.animFrameId) {
+        cancelAnimationFrame(this.animFrameId);
+        this.animFrameId = null;
+      }
+      Alpine.store('kp').isSpinning = false;
       Alpine.store('kp').hiddenIds = [];
       this.drawWheel();
     }
