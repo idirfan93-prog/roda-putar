@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
-  <script src="app.js"></script>
 </head>
 <body x-data="kelasPutarApp" x-init="initApp()">
 
@@ -184,7 +184,8 @@
               min="2"
               max="15"
               class="stepper-input"
-              x-model.number="$store.kp.teamCount">
+              x-model.number="$store.kp.teamCount"
+              @change="$store.kp.normalizeTeamCount()">
             <button type="button" class="stepper-btn" @click="$store.kp.incrementTeams()">+</button>
           </div>
         </div>
