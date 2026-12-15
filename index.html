@@ -13,7 +13,7 @@
 </head>
 <body x-data="kelasPutarApp" x-init="initApp()">
 
-  <header class="topbar">
+  <header class="topbar no-print">
     <div class="brand">
       <span class="brand-badge" aria-hidden="true">🎯</span>
       <div>
@@ -74,7 +74,7 @@
   </header>
 
   <main class="container">
-    <section class="filter-bar card-box" aria-label="Filter Kelas & Kehadiran">
+    <section class="filter-bar card-box no-print" aria-label="Filter Kelas & Kehadiran">
       <div class="filter-header">
         <span class="filter-label">🏫 Peserta Kelas:</span>
         <div class="filter-quick-actions">
@@ -113,7 +113,7 @@
       </div>
     </section>
 
-    <section class="empty-card card-box" x-show="!$store.kp.isLoading && $store.kp.allStudents.length === 0" x-cloak>
+    <section class="empty-card card-box no-print" x-show="!$store.kp.isLoading && $store.kp.allStudents.length === 0" x-cloak>
       <div class="empty-emoji" aria-hidden="true">📋</div>
       <h2>Belum Ada Data Siswa Aktif</h2>
       <p>Silakan buka tombol <strong>Admin</strong> di pojok kanan atas untuk menambahkan daftar siswa, atau isi langsung tab <code>Data_Siswa</code> di Google Sheets lalu tekan <strong>Sinkronkan</strong>.</p>
@@ -123,7 +123,7 @@
     </section>
 
     <section
-      class="wheel-workspace"
+      class="wheel-workspace no-print"
       x-show="$store.kp.activeTab === 'wheel' && $store.kp.allStudents.length > 0"
       x-cloak>
 
@@ -134,17 +134,91 @@
           <button
             type="button"
             class="wheel-center-btn"
-            :disabled="$store.kp.isSpinning || $store.kp.wheelPool.length === 0"
-            @click="spinWheel()">
-            <span x-text="$store.kp.isSpinning ? 'MUTER...' : 'PUTAR!'"></span>
+            :disabled="$store.kp.isSpinning || $store.kp.isMultiSpinning || $store.kp.wheelPool.length === 0"
+            @click="startWheelAction()">
+            <span x-text="($store.kp.isSpinning || $store.kp.isMultiSpinning) ? 'MUTER...' : 'PUTAR!'"></span>
           </button>
         </div>
       </div>
 
       <aside class="wheel-controls card-box">
         <div class="control-block">
+          <label for="wheelModeSelect" class="control-title-sm">🎯 Mode Undian</label>
+          <select
+            id="wheelModeSelect"
+            class="select-input mode-select-bold"
+            :disabled="$store.kp.isSpinning || $store.kp.isMultiSpinning"
+            x-model="$store.kp.wheelMode">
+            <option value="single">🎡 Undian Biasa (1 Siswa)</option>
+            <option value="question">📖 Maju / Baca Soal (+ Nomor)</option>
+            <option value="multipick">🎖️ Petugas Upacara / Multi-Pick</option>
+          </select>
+        </div>
+
+        <div class="mode-subpanel" x-show="$store.kp.wheelMode === 'question'" x-cloak>
+          <div class="subpanel-row">
+            <span>Rentang Nomor Soal:</span>
+            <div class="range-pair">
+              <input
+                type="number"
+                min="1"
+                max="200"
+                class="mini-num-input"
+                x-model.number="$store.kp.questionMin"
+                @change="$store.kp.syncQuestionPool()">
+              <span>s/d</span>
+              <input
+                type="number"
+                min="1"
+                max="200"
+                class="mini-num-input"
+                x-model.number="$store.kp.questionMax"
+                @change="$store.kp.syncQuestionPool()">
+            </div>
+          </div>
+          <div class="subpanel-row">
+            <span>Sisa Nomor: <strong x-text="$store.kp.availableQuestionCount"></strong></span>
+            <button
+              type="button"
+              class="btn-link-sm"
+              x-show="$store.kp.usedQuestionNumbers.length > 0"
+              @click="$store.kp.resetUsedQuestions()">
+              ♻️ Reset Nomor
+            </button>
+          </div>
+        </div>
+
+        <div class="mode-subpanel" x-show="$store.kp.wheelMode === 'multipick'" x-cloak>
+          <div class="subpanel-row">
+            <label for="multiPresetSelect">Daftar Peran:</label>
+            <select
+              id="multiPresetSelect"
+              class="select-input select-sm-inline"
+              :disabled="$store.kp.isMultiSpinning"
+              x-model="$store.kp.multiPreset"
+              @change="$store.kp.applyMultiPreset()">
+              <option value="upacara">🇮🇩 Petugas Upacara (7)</option>
+              <option value="piket">🧹 Regu Piket (5)</option>
+              <option value="custom">🔢 Pilih Jumlah Bebas</option>
+            </select>
+          </div>
+          <div class="subpanel-row" x-show="$store.kp.multiPreset === 'custom'">
+            <label for="multiPickCount">Jumlah Siswa:</label>
+            <input
+              id="multiPickCount"
+              type="number"
+              min="2"
+              max="15"
+              class="mini-num-input"
+              x-model.number="$store.kp.multiPickCount">
+          </div>
+        </div>
+
+        <div class="control-block">
           <div class="control-head">
-            <label for="spinDurationRange">⏱️ Durasi Putaran</label>
+            <label for="spinDurationRange">
+              ⏱️ <span x-text="$store.kp.wheelMode === 'multipick' ? 'Durasi per Putaran' : 'Durasi Putaran'"></span>
+            </label>
             <span class="duration-badge"><strong x-text="$store.kp.spinDuration"></strong> Detik</span>
           </div>
           <input
@@ -166,10 +240,35 @@
           <button
             type="button"
             class="btn btn-spin-big"
-            :disabled="$store.kp.isSpinning || $store.kp.wheelPool.length === 0"
-            @click="spinWheel()">
-            🚀 PUTAR RODA SEKARANG
+            :disabled="$store.kp.isSpinning || $store.kp.isMultiSpinning || $store.kp.wheelPool.length === 0"
+            @click="startWheelAction()">
+            <span x-text="$store.kp.wheelMode === 'multipick' ? '🎖️ UNDI PETUGAS SEKARANG' : '🚀 PUTAR RODA SEKARANG'"></span>
           </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-full"
+            x-show="$store.kp.isMultiSpinning"
+            @click="$store.kp.abortMultiSpin = true">
+            ⏹️ Hentikan Undian Beruntun
+          </button>
+        </div>
+
+        <div class="multi-roster-card" x-show="$store.kp.multiPickResults.length > 0" x-cloak>
+          <div class="multi-roster-head">
+            <span>📋 Hasil Terpilih (<span x-text="$store.kp.multiPickResults.length"></span>)</span>
+            <div class="multi-roster-actions">
+              <button type="button" class="btn-link-sm" @click="$store.kp.copyMultiPickResults()">📋 Salin</button>
+              <button type="button" class="btn-link-sm text-coral" @click="$store.kp.multiPickResults = []">Hapus</button>
+            </div>
+          </div>
+          <ol class="multi-roster-list">
+            <template x-for="(item, rIdx) in $store.kp.multiPickResults" :key="item.id + '-' + rIdx">
+              <li class="multi-roster-item is-pop-in">
+                <span class="roster-role" x-text="item.role"></span>
+                <span class="roster-student" x-text="item.nama + ' (' + item.kelas + ')'"></span>
+              </li>
+            </template>
+          </ol>
         </div>
 
         <div class="control-block pool-status-box">
@@ -197,7 +296,7 @@
       x-show="$store.kp.activeTab === 'teams' && $store.kp.allStudents.length > 0"
       x-cloak>
 
-      <div class="team-toolbar card-box">
+      <div class="team-toolbar card-box no-print">
         <div class="team-toolbar-controls">
           <div class="team-setting">
             <label for="teamCountInput">👥 Kelompok:</label>
@@ -256,10 +355,17 @@
         <div class="team-toolbar-actions">
           <button
             type="button"
-            class="btn btn-outline"
+            class="btn btn-outline btn-sm"
             x-show="!$store.kp.isRevealingTeams && $store.kp.teams.length > 0"
             @click="$store.kp.copyTeamsToClipboard()">
-            📋 Salin Hasil
+            📋 Salin
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-sm"
+            x-show="!$store.kp.isRevealingTeams && $store.kp.teams.length > 0"
+            @click="printTeamsSheet()">
+            🖨️ Cetak
           </button>
           <button
             type="button"
@@ -278,7 +384,52 @@
         </div>
       </div>
 
-      <div class="swap-hint-bar" x-show="!$store.kp.isRevealingTeams && $store.kp.teams.length > 1" x-cloak>
+      <div class="timer-capsule card-box no-print" x-show="$store.kp.teams.length > 0" x-cloak>
+        <div class="timer-left">
+          <span class="timer-label">⏳ Timer Diskusi:</span>
+          <div class="timer-presets">
+            <button type="button" class="preset-pill" @click="$store.kp.setDiscussionTimer(2)">2m</button>
+            <button type="button" class="preset-pill" @click="$store.kp.setDiscussionTimer(5)">5m</button>
+            <button type="button" class="preset-pill" @click="$store.kp.setDiscussionTimer(10)">10m</button>
+            <button type="button" class="preset-pill" @click="$store.kp.setDiscussionTimer(15)">15m</button>
+          </div>
+        </div>
+
+        <div class="timer-center">
+          <span
+            class="timer-clock"
+            :class="{
+              'is-warning': $store.kp.timerRemainingSec > 0 && $store.kp.timerRemainingSec <= 30,
+              'is-done': $store.kp.timerRemainingSec === 0 && $store.kp.timerTotalSec > 0
+            }"
+            x-text="$store.kp.formattedTimer"></span>
+          <div class="timer-bar-track" x-show="$store.kp.timerTotalSec > 0">
+            <div
+              class="timer-bar-fill"
+              :class="{ 'is-low': $store.kp.timerProgressPct <= 25 }"
+              :style="'width:' + $store.kp.timerProgressPct + '%'"></div>
+          </div>
+        </div>
+
+        <div class="timer-right">
+          <button
+            type="button"
+            class="btn btn-emerald btn-sm"
+            :disabled="$store.kp.timerRemainingSec <= 0"
+            @click="$store.kp.toggleDiscussionTimer()">
+            <span x-text="$store.kp.isTimerRunning ? '⏸️ Jeda' : '▶️ Mulai'"></span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-sm"
+            x-show="$store.kp.timerTotalSec > 0"
+            @click="$store.kp.resetDiscussionTimer()">
+            ↺
+          </button>
+        </div>
+      </div>
+
+      <div class="swap-hint-bar no-print" x-show="!$store.kp.isRevealingTeams && $store.kp.teams.length > 1" x-cloak>
         <span x-show="!$store.kp.swapSelection">
           💡 <strong>Tips Guru:</strong> Klik dua nama dari kelompok berbeda jika ingin menukar anggota secara manual.
         </span>
@@ -288,14 +439,19 @@
         </span>
       </div>
 
-      <div class="teams-empty card-box" x-show="$store.kp.teams.length === 0 && !$store.kp.isRevealingTeams" x-cloak>
+      <div class="print-only-header">
+        <h2>Daftar Pembagian Kelompok Belajar</h2>
+        <p x-text="'Dicetak pada: ' + new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })"></p>
+      </div>
+
+      <div class="teams-empty card-box no-print" x-show="$store.kp.teams.length === 0 && !$store.kp.isRevealingTeams" x-cloak>
         <div class="empty-emoji" aria-hidden="true">🧩</div>
         <h3>Siap Membagi Kelompok Belajar</h3>
         <p>Atur jumlah kelompok, kecepatan undian, dan tema nama di atas, lalu tekan <strong>Acak Tim Seimbang</strong>.</p>
       </div>
 
       <div class="teams-stage" x-show="$store.kp.teams.length > 0" x-cloak>
-        <aside class="team-wheel-panel card-box">
+        <aside class="team-wheel-panel card-box no-print">
           <div class="mini-wheel-head">
             <span class="mini-wheel-title">🎡 Roda Undian Tim</span>
             <span class="mini-wheel-counter">
@@ -352,9 +508,9 @@
     </section>
   </main>
 
-  <div id="flyingCardLayer" class="flying-card-layer" aria-hidden="true"></div>
+  <div id="flyingCardLayer" class="flying-card-layer no-print" aria-hidden="true"></div>
 
-  <div class="modal-backdrop" x-show="$store.kp.winnerStudent !== null" x-cloak>
+  <div class="modal-backdrop no-print" x-show="$store.kp.winnerStudent !== null" x-cloak>
     <div class="winner-modal card-box" @click.outside="$store.kp.closeWinnerModal(false)">
       <div class="winner-confetti" aria-hidden="true">🎉 ⭐ 🎉</div>
       <p class="winner-kicker">TERPILIH!</p>
@@ -362,6 +518,12 @@
       <p class="winner-class" x-show="$store.kp.winnerStudent">
         Kelas <span x-text="$store.kp.winnerStudent ? $store.kp.winnerStudent.kelas : ''"></span>
       </p>
+
+      <div class="winner-question-card" x-show="$store.kp.winnerQuestionNumber !== null">
+        <span class="wq-label">📖 Giliran Membaca / Menjawab:</span>
+        <strong class="wq-number" x-text="'Soal Nomor ' + $store.kp.winnerQuestionNumber"></strong>
+      </div>
+
       <div class="winner-actions">
         <button
           type="button"
@@ -379,7 +541,7 @@
     </div>
   </div>
 
-  <div class="modal-backdrop" x-show="$store.kp.isAttendanceOpen" x-cloak>
+  <div class="modal-backdrop no-print" x-show="$store.kp.isAttendanceOpen" x-cloak>
     <div class="admin-modal card-box" @click.outside="$store.kp.isAttendanceOpen = false">
       <header class="admin-header">
         <div>
@@ -421,7 +583,7 @@
     </div>
   </div>
 
-  <div class="modal-backdrop" x-show="$store.kp.isAdminOpen" x-cloak>
+  <div class="modal-backdrop no-print" x-show="$store.kp.isAdminOpen" x-cloak>
     <div class="admin-modal card-box">
       <header class="admin-header">
         <div>
@@ -454,138 +616,208 @@
       </div>
 
       <div class="admin-body" x-show="$store.kp.adminToken">
-        <div class="admin-summary-bar">
-          <span>
-            Aktif: <strong x-text="$store.kp.adminActiveCount"></strong> / 60
-          </span>
-          <div class="admin-top-btns">
-            <button
-              type="button"
-              class="btn btn-outline btn-sm"
-              @click="$store.kp.showBulkPaste = !$store.kp.showBulkPaste">
-              📥 Tempel Massal
-            </button>
-            <button
-              type="button"
-              class="btn btn-emerald btn-sm"
-              @click="$store.kp.addAdminStudentRow()">
-              + Tambah
-            </button>
-          </div>
+        <div class="admin-subtabs">
+          <button
+            type="button"
+            class="admin-subtab-btn"
+            :class="{ 'is-active': $store.kp.adminSubTab === 'students' }"
+            @click="$store.kp.adminSubTab = 'students'">
+            👥 Data Siswa (<span x-text="$store.kp.adminActiveCount"></span>/60)
+          </button>
+          <button
+            type="button"
+            class="admin-subtab-btn"
+            :class="{ 'is-active': $store.kp.adminSubTab === 'rules' }"
+            @click="$store.kp.openAdminRulesTab()">
+            ⚖️ Aturan Pasangan (<span x-text="$store.kp.pairRules.length"></span>)
+          </button>
         </div>
 
-        <div class="bulk-paste-box" x-show="$store.kp.showBulkPaste">
-          <label for="bulkPasteArea">Tempel daftar dari Excel/Sheets (Format: <code>Nama [Tab] Kelas [Tab] L/P</code> per baris):</label>
-          <textarea
-            id="bulkPasteArea"
-            rows="3"
-            class="text-input"
-            placeholder="Contoh:
+        <div class="admin-pane" x-show="$store.kp.adminSubTab === 'students'">
+          <div class="admin-summary-bar">
+            <span>Kelola Nama & Level Kemampuan</span>
+            <div class="admin-top-btns">
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                @click="$store.kp.showBulkPaste = !$store.kp.showBulkPaste">
+                📥 Tempel Massal
+              </button>
+              <button
+                type="button"
+                class="btn btn-emerald btn-sm"
+                @click="$store.kp.addAdminStudentRow()">
+                + Tambah
+              </button>
+            </div>
+          </div>
+
+          <div class="bulk-paste-box" x-show="$store.kp.showBulkPaste">
+            <label for="bulkPasteArea">Tempel daftar dari Excel/Sheets (Format: <code>Nama [Tab] Kelas [Tab] L/P</code> per baris):</label>
+            <textarea
+              id="bulkPasteArea"
+              rows="3"
+              class="text-input"
+              placeholder="Contoh:
 Budi Santoso	5	L
 Siti Aminah	5	P"
-            x-model="$store.kp.bulkPasteText"></textarea>
-          <div class="bulk-paste-actions">
-            <button type="button" class="btn btn-primary btn-sm" @click="$store.kp.processBulkPaste()">
-              ➕ Masukkan ke Daftar
+              x-model="$store.kp.bulkPasteText"></textarea>
+            <div class="bulk-paste-actions">
+              <button type="button" class="btn btn-primary btn-sm" @click="$store.kp.processBulkPaste()">
+                ➕ Masukkan ke Daftar
+              </button>
+            </div>
+          </div>
+
+          <div class="admin-filter-row">
+            <input
+              type="search"
+              placeholder="🔍 Cari nama siswa..."
+              class="text-input"
+              x-model="$store.kp.adminSearchQuery">
+            <select class="select-input admin-class-select" x-model="$store.kp.adminClassFilter">
+              <option value="">Semua Kelas</option>
+              <template x-for="cls in $store.kp.adminAvailableClasses" :key="cls">
+                <option :value="cls" x-text="'Kelas ' + cls"></option>
+              </template>
+            </select>
+          </div>
+
+          <div class="admin-list-scroll">
+            <template x-for="st in $store.kp.filteredAdminStudents" :key="st.id">
+              <div class="admin-student-card">
+                <div class="admin-row-top">
+                  <input
+                    type="text"
+                    placeholder="Nama Siswa"
+                    maxlength="40"
+                    class="text-input input-nama"
+                    x-model="st.nama">
+                  <input
+                    type="text"
+                    placeholder="Kls"
+                    maxlength="12"
+                    class="text-input input-kelas"
+                    x-model="st.kelas">
+                  <button
+                    type="button"
+                    class="btn-del-row"
+                    @click="$store.kp.removeAdminStudentById(st.id)"
+                    title="Hapus siswa">
+                    🗑️
+                  </button>
+                </div>
+                <div class="admin-row-bottom">
+                  <select class="select-input" x-model="st.gender" aria-label="Jenis Kelamin">
+                    <option value="L">👦 Laki-laki</option>
+                    <option value="P">👧 Perempuan</option>
+                  </select>
+                  <select class="select-input" x-model="st.kategori" aria-label="Kategori Kemampuan">
+                    <option value="Reguler">📘 Reguler</option>
+                    <option value="Bintang">⭐ Bintang</option>
+                    <option value="Pendampingan">🤝 Butuh Bantuan</option>
+                  </select>
+                  <select class="select-input" x-model="st.status" aria-label="Status Aktif">
+                    <option value="Aktif">✅ Aktif</option>
+                    <option value="Nonaktif">⏸️ Nonaktif</option>
+                  </select>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <div class="admin-footer-actions">
+            <div class="pin-change-box">
+              <input
+                type="password"
+                inputmode="numeric"
+                maxlength="8"
+                placeholder="PIN Baru"
+                class="text-input input-pin-new"
+                x-model="$store.kp.newPinInput">
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                @click="$store.kp.changeAdminPin()">
+                Ubah PIN
+              </button>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm"
+                @click="$store.kp.resetSessionHistory()"
+                title="Hapus catatan riwayat kelompok sebelumnya">
+                🧹 Reset Riwayat
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="$store.kp.isAdminLoading"
+              @click="$store.kp.saveAdminStudents()">
+              <span x-text="$store.kp.isAdminLoading ? 'Menyimpan...' : '💾 Simpan ke Sheets'"></span>
             </button>
           </div>
         </div>
 
-        <div class="admin-filter-row">
-          <input
-            type="search"
-            placeholder="🔍 Cari nama siswa..."
-            class="text-input"
-            x-model="$store.kp.adminSearchQuery">
-          <select class="select-input admin-class-select" x-model="$store.kp.adminClassFilter">
-            <option value="">Semua Kelas</option>
-            <template x-for="cls in $store.kp.adminAvailableClasses" :key="cls">
-              <option :value="cls" x-text="'Kelas ' + cls"></option>
-            </template>
-          </select>
-        </div>
+        <div class="admin-pane" x-show="$store.kp.adminSubTab === 'rules'" x-cloak>
+          <div class="admin-summary-bar">
+            <span>Aturan Rahasia Pembagian Tim</span>
+            <button type="button" class="btn btn-emerald btn-sm" @click="$store.kp.addPairRuleRow()">
+              + Tambah Aturan
+            </button>
+          </div>
 
-        <div class="admin-list-scroll">
-          <template x-for="st in $store.kp.filteredAdminStudents" :key="st.id">
-            <div class="admin-student-card">
-              <div class="admin-row-top">
-                <input
-                  type="text"
-                  placeholder="Nama Siswa"
-                  maxlength="40"
-                  class="text-input input-nama"
-                  x-model="st.nama">
-                <input
-                  type="text"
-                  placeholder="Kls"
-                  maxlength="12"
-                  class="text-input input-kelas"
-                  x-model="st.kelas">
+          <div class="admin-list-scroll">
+            <p class="rules-empty-note" x-show="$store.kp.pairRules.length === 0">
+              Belum ada aturan pasangan. Tambahkan aturan jika ada dua siswa yang perlu dipisahkan atau disatukan saat acak tim.
+            </p>
+            <template x-for="(rule, rIdx) in $store.kp.pairRules" :key="rIdx">
+              <div class="rule-card">
+                <select class="select-input" x-model="rule.idA" aria-label="Siswa Pertama">
+                  <option value="">-- Pilih Siswa 1 --</option>
+                  <template x-for="st in $store.kp.adminStudents" :key="'a-' + st.id">
+                    <option :value="st.id" x-text="st.nama + ' (Kls ' + st.kelas + ')'"></option>
+                  </template>
+                </select>
+                <select class="select-input" x-model="rule.type" aria-label="Jenis Aturan">
+                  <option value="separate">🚫 Pisahkan Kelompok</option>
+                  <option value="together">🤝 Satukan Kelompok</option>
+                </select>
+                <select class="select-input" x-model="rule.idB" aria-label="Siswa Kedua">
+                  <option value="">-- Pilih Siswa 2 --</option>
+                  <template x-for="st in $store.kp.adminStudents" :key="'b-' + st.id">
+                    <option :value="st.id" x-text="st.nama + ' (Kls ' + st.kelas + ')'"></option>
+                  </template>
+                </select>
                 <button
                   type="button"
-                  class="btn-del-row"
-                  @click="$store.kp.removeAdminStudentById(st.id)"
-                  title="Hapus siswa">
+                  class="btn-del-row btn-del-rule"
+                  @click="$store.kp.removePairRuleRow(rIdx)"
+                  title="Hapus aturan">
                   🗑️
                 </button>
               </div>
-              <div class="admin-row-bottom">
-                <select class="select-input" x-model="st.gender" aria-label="Jenis Kelamin">
-                  <option value="L">👦 Laki-laki</option>
-                  <option value="P">👧 Perempuan</option>
-                </select>
-                <select class="select-input" x-model="st.kategori" aria-label="Kategori Kemampuan">
-                  <option value="Reguler">📘 Reguler</option>
-                  <option value="Bintang">⭐ Bintang</option>
-                  <option value="Pendampingan">🤝 Butuh Bantuan</option>
-                </select>
-                <select class="select-input" x-model="st.status" aria-label="Status Aktif">
-                  <option value="Aktif">✅ Aktif</option>
-                  <option value="Nonaktif">⏸️ Nonaktif</option>
-                </select>
-              </div>
-            </div>
-          </template>
-        </div>
-
-        <div class="admin-footer-actions">
-          <div class="pin-change-box">
-            <input
-              type="password"
-              inputmode="numeric"
-              maxlength="8"
-              placeholder="PIN Baru"
-              class="text-input input-pin-new"
-              x-model="$store.kp.newPinInput">
-            <button
-              type="button"
-              class="btn btn-outline btn-sm"
-              @click="$store.kp.changeAdminPin()">
-              Ubah PIN
-            </button>
-            <button
-              type="button"
-              class="btn btn-outline btn-sm"
-              @click="$store.kp.resetSessionHistory()"
-              title="Hapus catatan riwayat kelompok sebelumnya">
-              🧹 Reset Riwayat
-            </button>
+            </template>
           </div>
 
-          <button
-            type="button"
-            class="btn btn-primary"
-            :disabled="$store.kp.isAdminLoading"
-            @click="$store.kp.saveAdminStudents()">
-            <span x-text="$store.kp.isAdminLoading ? 'Menyimpan...' : '💾 Simpan ke Sheets'"></span>
-          </button>
+          <div class="admin-footer-actions">
+            <span></span>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="$store.kp.isAdminLoading"
+              @click="$store.kp.savePairRules()">
+              <span x-text="$store.kp.isAdminLoading ? 'Menyimpan...' : '💾 Simpan Aturan'"></span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
   <div
-    class="toast-banner"
+    class="toast-banner no-print"
     x-show="$store.kp.toastMessage !== ''"
     :class="$store.kp.toastType === 'error' ? 'toast-error' : 'toast-success'"
     x-text="$store.kp.toastMessage"
