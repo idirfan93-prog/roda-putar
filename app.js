@@ -147,10 +147,16 @@ document.addEventListener('alpine:init', () => {
     async postApi(payload) {
       const res = await fetch(GAS_API_URL, {
         method: 'POST',
+        redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload)
       });
-      return res.json();
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        throw new Error('Respons GAS bukan JSON. Pastikan Deploy New Version & akses Anyone.');
+      }
     },
 
     incrementTeams() {
