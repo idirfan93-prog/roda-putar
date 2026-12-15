@@ -28,6 +28,7 @@ document.addEventListener('alpine:init', () => {
 
     teamCount: 4,
     teams: [],
+    teamSpinSeconds: 1.5,
     isRevealingTeams: false,
     teamWheelRemaining: [],
     lastRevealedPick: null,
@@ -569,14 +570,16 @@ document.addEventListener('alpine:init', () => {
 
     async animateTeamRevealSequence() {
       const store = Alpine.store('kp');
-      const totalItems = store.pendingRevealQueue.length;
-      const perStudentSpinMs = totalItems > 30 ? 320 : totalItems > 15 ? 450 : 620;
 
       this.drawTeamMiniWheel();
 
       while (store.pendingRevealQueue.length > 0 && !store.revealAbortFlag) {
         const currentPick = store.pendingRevealQueue[0];
-        await this.spinTeamWheelStep(currentPick.member.id, perStudentSpinMs);
+        const totalStepMs = Math.max(0.5, Math.min(5, Number(store.teamSpinSeconds) || 1.5)) * 1000;
+        const spinMs = Math.round(totalStepMs * 0.72);
+        const pauseMs = Math.round(totalStepMs * 0.28);
+
+        await this.spinTeamWheelStep(currentPick.member.id, spinMs);
 
         if (store.revealAbortFlag) break;
 
@@ -592,7 +595,7 @@ document.addEventListener('alpine:init', () => {
         store.activeHighlightTeam = currentPick.teamNumber;
 
         this.drawTeamMiniWheel();
-        await new Promise((r) => setTimeout(r, 260));
+        await new Promise((r) => setTimeout(r, pauseMs));
       }
 
       if (!store.revealAbortFlag) {
