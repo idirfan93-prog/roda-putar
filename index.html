@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KelasPutar — Roda Undian & Pembagi Tim</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <script src="app.js"></script>
+</head>
+<body x-data="kelasPutarApp" x-init="initApp()">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge" aria-hidden="true">🎯</span>
+      <div>
+        <h1 class="brand-title">KelasPutar</h1>
+        <p class="brand-sub">Roda Undian & Tim Cerdas</p>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" aria-label="Mode Aplikasi">
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'is-active': $store.kp.activeTab === 'wheel' }"
+        @click="$store.kp.switchTab('wheel')">
+        🎡 Roda Undian
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ 'is-active': $store.kp.activeTab === 'teams' }"
+        @click="$store.kp.switchTab('teams')">
+        🏆 Bagi Tim
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button
+        type="button"
+        class="btn btn-sync"
+        :disabled="$store.kp.isSyncing"
+        @click="$store.kp.syncPublicData(true)"
+        title="Ambil data siswa terbaru dari Google Sheets">
+        <span :class="{ 'spin-icon': $store.kp.isSyncing }">🔄</span>
+        <span x-text="$store.kp.isSyncing ? 'Menyinkronkan...' : 'Sinkronkan'"></span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-admin"
+        @click="$store.kp.openAdminModal()">
+        🔐 Admin
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="filter-bar card-box" aria-label="Filter Kelas Peserta">
+      <div class="filter-header">
+        <span class="filter-label">🏫 Pilih Kelas Peserta:</span>
+        <div class="filter-quick-actions">
+          <button
+            type="button"
+            class="chip-btn chip-all"
+            :class="{ 'is-selected': $store.kp.selectedClasses.length === 0 }"
+            @click="$store.kp.selectAllClasses()">
+            Semua Kelas (<span x-text="$store.kp.allStudents.length"></span>)
+          </button>
+          <span class="participant-pill">
+            Peserta Aktif: <strong x-text="$store.kp.filteredStudents.length"></strong> Anak
+          </span>
+        </div>
+      </div>
+
+      <div class="class-chips" x-show="$store.kp.classes.length > 0" x-cloak>
+        <template x-for="cls in $store.kp.classes" :key="cls">
+          <button
+            type="button"
+            class="chip-btn"
+            :class="{ 'is-selected': $store.kp.isClassSelected(cls) }"
+            @click="$store.kp.toggleClass(cls)">
+            Kelas <span x-text="cls"></span>
+          </button>
+        </template>
+      </div>
+    </section>
+
+    <section class="empty-card card-box" x-show="!$store.kp.isLoading && $store.kp.allStudents.length === 0" x-cloak>
+      <div class="empty-emoji" aria-hidden="true">📋</div>
+      <h2>Belum Ada Data Siswa Aktif</h2>
+      <p>Silakan buka tombol <strong>Admin</strong> di pojok kanan atas untuk menambahkan daftar siswa, atau isi langsung tab <code>Data_Siswa</code> di Google Sheets lalu tekan <strong>Sinkronkan</strong>.</p>
+      <button type="button" class="btn btn-primary" @click="$store.kp.openAdminModal()">
+        ➕ Tambah Siswa Sekarang
+      </button>
+    </section>
+
+    <section
+      class="wheel-workspace"
+      x-show="$store.kp.activeTab === 'wheel' && $store.kp.allStudents.length > 0"
+      x-cloak>
+
+      <div class="wheel-stage card-box">
+        <div class="wheel-wrapper">
+          <div class="wheel-pointer" aria-hidden="true">▼</div>
+          <canvas id="wheelCanvas" width="540" height="540"></canvas>
+          <button
+            type="button"
+            class="wheel-center-btn"
+            :disabled="$store.kp.isSpinning || $store.kp.wheelPool.length === 0"
+            @click="spinWheel()">
+            <span x-text="$store.kp.isSpinning ? 'MUTER...' : 'PUTAR!'"></span>
+          </button>
+        </div>
+      </div>
+
+      <aside class="wheel-controls card-box">
+        <div class="control-block">
+          <div class="control-head">
+            <label for="spinDurationRange">⏱️ Durasi Putaran</label>
+            <span class="duration-badge"><strong x-text="$store.kp.spinDuration"></strong> Detik</span>
+          </div>
+          <input
+            id="spinDurationRange"
+            type="range"
+            min="2"
+            max="15"
+            step="1"
+            class="arcade-slider"
+            x-model.number="$store.kp.spinDuration">
+          <div class="slider-ticks">
+            <span>2d (Kilat)</span>
+            <span>8d (Sedang)</span>
+            <span>15d (Deg-degan)</span>
+          </div>
+        </div>
+
+        <div class="control-block">
+          <button
+            type="button"
+            class="btn btn-spin-big"
+            :disabled="$store.kp.isSpinning || $store.kp.wheelPool.length === 0"
+            @click="spinWheel()">
+            🚀 PUTAR RODA SEKARANG
+          </button>
+        </div>
+
+        <div class="control-block pool-status-box">
+          <div class="pool-row">
+            <span>Di Roda Saat Ini:</span>
+            <strong><span x-text="$store.kp.wheelPool.length"></span> Siswa</strong>
+          </div>
+          <div class="pool-row" x-show="$store.kp.hiddenIds.length > 0">
+            <span>Sudah Terpilih:</span>
+            <strong class="text-coral"><span x-text="$store.kp.hiddenIds.length"></span> Siswa</strong>
+          </div>
+          <button
+            type="button"
+            class="btn btn-outline btn-full"
+            x-show="$store.kp.hiddenIds.length > 0"
+            @click="resetWheelPool()">
+            ♻️ Kembalikan Semua Nama ke Roda
+          </button>
+        </div>
+      </aside>
+    </section>
+
+    <section
+      class="teams-workspace"
+      x-show="$store.kp.activeTab === 'teams' && $store.kp.allStudents.length > 0"
+      x-cloak>
+
+      <div class="team-toolbar card-box">
+        <div class="team-setting">
+          <label for="teamCountInput">👥 Jumlah Kelompok:</label>
+          <div class="stepper-box">
+            <button type="button" class="stepper-btn" @click="$store.kp.decrementTeams()">−</button>
+            <input
+              id="teamCountInput"
+              type="number"
+              min="2"
+              max="15"
+              class="stepper-input"
+              x-model.number="$store.kp.teamCount">
+            <button type="button" class="stepper-btn" @click="$store.kp.incrementTeams()">+</button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-primary btn-generate"
+          :disabled="$store.kp.isGeneratingTeams || $store.kp.filteredStudents.length < 2"
+          @click="$store.kp.generateTeams()">
+          <span x-text="$store.kp.isGeneratingTeams ? '⏳ Menyusun Tim...' : '🎲 Acak Tim Seimbang'"></span>
+        </button>
+      </div>
+
+      <div class="teams-empty card-box" x-show="$store.kp.teams.length === 0" x-cloak>
+        <div class="empty-emoji" aria-hidden="true">🧩</div>
+        <h3>Siap Membagi Kelompok Belajar</h3>
+        <p>Tentukan jumlah kelompok di atas, lalu tekan <strong>Acak Tim Seimbang</strong>.</p>
+      </div>
+
+      <div class="teams-grid" x-show="$store.kp.teams.length > 0" x-cloak>
+        <template x-for="(team, idx) in $store.kp.teams" :key="team.teamNumber">
+          <article class="team-card" :class="'team-theme-' + (idx % 6)">
+            <header class="team-card-header">
+              <h3>Kelompok <span x-text="team.teamNumber"></span></h3>
+              <span class="team-count-badge"><span x-text="team.members.length"></span> Anak</span>
+            </header>
+            <ul class="team-member-list">
+              <template x-for="member in team.members" :key="member.id">
+                <li class="team-member-item">
+                  <span class="member-name" x-text="member.nama"></span>
+                  <span class="member-class" x-text="'Kls ' + member.kelas"></span>
+                </li>
+              </template>
+            </ul>
+          </article>
+        </template>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" x-show="$store.kp.winnerStudent !== null" x-cloak>
+    <div class="winner-modal card-box" @click.outside="$store.kp.closeWinnerModal(false)">
+      <div class="winner-confetti" aria-hidden="true">🎉 ⭐ 🎉</div>
+      <p class="winner-kicker">TERPILIH!</p>
+      <h2 class="winner-name" x-text="$store.kp.winnerStudent ? $store.kp.winnerStudent.nama : ''"></h2>
+      <p class="winner-class" x-show="$store.kp.winnerStudent">
+        Kelas <span x-text="$store.kp.winnerStudent ? $store.kp.winnerStudent.kelas : ''"></span>
+      </p>
+      <div class="winner-actions">
+        <button
+          type="button"
+          class="btn btn-outline"
+          @click="$store.kp.closeWinnerModal(false)">
+          Tutup (Tetap di Roda)
+        </button>
+        <button
+          type="button"
+          class="btn btn-coral"
+          @click="hideWinnerFromWheel()">
+          🙈 Sembunyikan dari Roda
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" x-show="$store.kp.isAdminOpen" x-cloak>
+    <div class="admin-modal card-box">
+      <header class="admin-header">
+        <div>
+          <h2>🔐 Panel Admin Guru</h2>
+          <p class="admin-sub">Pengaturan rahasia di latar belakang (HP/Laptop)</p>
+        </div>
+        <button type="button" class="btn-close-x" @click="$store.kp.closeAdminModal()">✕</button>
+      </header>
+
+      <div class="admin-pin-box" x-show="!$store.kp.adminToken">
+        <label for="adminPinInput">Masukkan PIN Admin (Default: 1234)</label>
+        <div class="pin-row">
+          <input
+            id="adminPinInput"
+            type="password"
+            inputmode="numeric"
+            maxlength="8"
+            placeholder="••••"
+            class="text-input"
+            x-model="$store.kp.pinInput"
+            @keyup.enter="$store.kp.submitAdminPin()">
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="$store.kp.isAdminLoading"
+            @click="$store.kp.submitAdminPin()">
+            <span x-text="$store.kp.isAdminLoading ? 'Mengecek...' : 'Masuk'"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="admin-body" x-show="$store.kp.adminToken">
+        <div class="admin-summary-bar">
+          <span>
+            Siswa Aktif: <strong x-text="$store.kp.adminActiveCount"></strong> / 60
+          </span>
+          <button type="button" class="btn btn-emerald btn-sm" @click="$store.kp.addAdminStudentRow()">
+            + Tambah Siswa
+          </button>
+        </div>
+
+        <div class="admin-list-scroll">
+          <template x-for="(st, idx) in $store.kp.adminStudents" :key="st.id || idx">
+            <div class="admin-student-card">
+              <div class="admin-row-top">
+                <input
+                  type="text"
+                  placeholder="Nama Siswa"
+                  maxlength="40"
+                  class="text-input input-nama"
+                  x-model="st.nama">
+                <input
+                  type="text"
+                  placeholder="Kls"
+                  maxlength="12"
+                  class="text-input input-kelas"
+                  x-model="st.kelas">
+                <button
+                  type="button"
+                  class="btn-del-row"
+                  @click="$store.kp.removeAdminStudentRow(idx)"
+                  title="Hapus siswa">
+                  🗑️
+                </button>
+              </div>
+              <div class="admin-row-bottom">
+                <select class="select-input" x-model="st.gender" aria-label="Jenis Kelamin">
+                  <option value="L">👦 Laki-laki</option>
+                  <option value="P">👧 Perempuan</option>
+                </select>
+                <select class="select-input" x-model="st.kategori" aria-label="Kategori Kemampuan">
+                  <option value="Reguler">📘 Reguler</option>
+                  <option value="Bintang">⭐ Bintang</option>
+                  <option value="Pendampingan">🤝 Butuh Bantuan</option>
+                </select>
+                <select class="select-input" x-model="st.status" aria-label="Status Aktif">
+                  <option value="Aktif">✅ Aktif</option>
+                  <option value="Nonaktif">⏸️ Nonaktif</option>
+                </select>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="admin-footer-actions">
+          <div class="pin-change-box">
+            <input
+              type="password"
+              inputmode="numeric"
+              maxlength="8"
+              placeholder="PIN Baru (4-8 angka)"
+              class="text-input input-pin-new"
+              x-model="$store.kp.newPinInput">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              @click="$store.kp.changeAdminPin()">
+              Ubah PIN
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="$store.kp.isAdminLoading"
+            @click="$store.kp.saveAdminStudents()">
+            <span x-text="$store.kp.isAdminLoading ? 'Menyimpan...' : '💾 Simpan ke Sheets'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div
+    class="toast-banner"
+    x-show="$store.kp.toastMessage !== ''"
+    :class="$store.kp.toastType === 'error' ? 'toast-error' : 'toast-success'"
+    x-text="$store.kp.toastMessage"
+    x-cloak>
+  </div>
+
+</body>
+</html>
