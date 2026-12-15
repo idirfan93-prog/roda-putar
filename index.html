@@ -177,51 +177,98 @@
         <div class="team-setting">
           <label for="teamCountInput">👥 Jumlah Kelompok:</label>
           <div class="stepper-box">
-            <button type="button" class="stepper-btn" @click="$store.kp.decrementTeams()">−</button>
+            <button
+              type="button"
+              class="stepper-btn"
+              :disabled="$store.kp.isRevealingTeams"
+              @click="$store.kp.decrementTeams()">−</button>
             <input
               id="teamCountInput"
               type="number"
               min="2"
               max="15"
               class="stepper-input"
+              :disabled="$store.kp.isRevealingTeams"
               x-model.number="$store.kp.teamCount"
               @change="$store.kp.normalizeTeamCount()">
-            <button type="button" class="stepper-btn" @click="$store.kp.incrementTeams()">+</button>
+            <button
+              type="button"
+              class="stepper-btn"
+              :disabled="$store.kp.isRevealingTeams"
+              @click="$store.kp.incrementTeams()">+</button>
           </div>
         </div>
 
-        <button
-          type="button"
-          class="btn btn-primary btn-generate"
-          :disabled="$store.kp.isGeneratingTeams || $store.kp.filteredStudents.length < 2"
-          @click="$store.kp.generateTeams()">
-          <span x-text="$store.kp.isGeneratingTeams ? '⏳ Menyusun Tim...' : '🎲 Acak Tim Seimbang'"></span>
-        </button>
+        <div class="team-toolbar-actions">
+          <button
+            type="button"
+            class="btn btn-outline"
+            x-show="$store.kp.isRevealingTeams"
+            @click="$store.kp.skipTeamReveal()">
+            ⏩ Tampilkan Semua
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-generate"
+            :disabled="$store.kp.isGeneratingTeams || $store.kp.isRevealingTeams || $store.kp.filteredStudents.length < 2"
+            @click="$store.kp.generateTeams()">
+            <span x-text="$store.kp.isGeneratingTeams ? '⏳ Menyiapkan...' : ($store.kp.isRevealingTeams ? '🎡 Mengundi Tim...' : '🎲 Acak Tim Seimbang')"></span>
+          </button>
+        </div>
       </div>
 
-      <div class="teams-empty card-box" x-show="$store.kp.teams.length === 0" x-cloak>
+      <div class="teams-empty card-box" x-show="$store.kp.teams.length === 0 && !$store.kp.isRevealingTeams" x-cloak>
         <div class="empty-emoji" aria-hidden="true">🧩</div>
         <h3>Siap Membagi Kelompok Belajar</h3>
         <p>Tentukan jumlah kelompok di atas, lalu tekan <strong>Acak Tim Seimbang</strong>.</p>
       </div>
 
-      <div class="teams-grid" x-show="$store.kp.teams.length > 0" x-cloak>
-        <template x-for="(team, idx) in $store.kp.teams" :key="team.teamNumber">
-          <article class="team-card" :class="'team-theme-' + (idx % 6)">
-            <header class="team-card-header">
-              <h3>Kelompok <span x-text="team.teamNumber"></span></h3>
-              <span class="team-count-badge"><span x-text="team.members.length"></span> Anak</span>
-            </header>
-            <ul class="team-member-list">
-              <template x-for="member in team.members" :key="member.id">
-                <li class="team-member-item">
-                  <span class="member-name" x-text="member.nama"></span>
-                  <span class="member-class" x-text="'Kls ' + member.kelas"></span>
-                </li>
-              </template>
-            </ul>
-          </article>
-        </template>
+      <div class="teams-stage" x-show="$store.kp.teams.length > 0" x-cloak>
+        <aside class="team-wheel-panel card-box">
+          <div class="mini-wheel-head">
+            <span class="mini-wheel-title">🎡 Roda Undian Tim</span>
+            <span class="mini-wheel-counter">
+              Sisa: <strong x-text="$store.kp.teamWheelRemaining.length"></strong>
+            </span>
+          </div>
+
+          <div class="mini-wheel-wrapper">
+            <div class="mini-wheel-pointer" aria-hidden="true">▼</div>
+            <canvas id="teamMiniWheelCanvas" width="320" height="320"></canvas>
+            <div class="mini-wheel-hub" aria-hidden="true">🎯</div>
+          </div>
+
+          <div class="reveal-callout" x-show="$store.kp.lastRevealedPick !== null">
+            <span class="reveal-student" x-text="$store.kp.lastRevealedPick ? $store.kp.lastRevealedPick.nama : ''"></span>
+            <span class="reveal-arrow">➔</span>
+            <span class="reveal-team-pill" x-text="$store.kp.lastRevealedPick ? 'Kelompok ' + $store.kp.lastRevealedPick.teamNumber : ''"></span>
+          </div>
+
+          <p class="reveal-done-note" x-show="!$store.kp.isRevealingTeams && $store.kp.teamWheelRemaining.length === 0">
+            ✅ Semua siswa sudah masuk kelompok!
+          </p>
+        </aside>
+
+        <div class="teams-grid">
+          <template x-for="(team, idx) in $store.kp.teams" :key="team.teamNumber">
+            <article
+              class="team-card"
+              :class="['team-theme-' + (idx % 6), $store.kp.activeHighlightTeam === team.teamNumber ? 'is-receiving' : '']">
+              <header class="team-card-header">
+                <h3>Kelompok <span x-text="team.teamNumber"></span></h3>
+                <span class="team-count-badge"><span x-text="team.members.length"></span> Anak</span>
+              </header>
+              <ul class="team-member-list">
+                <template x-for="member in team.members" :key="member.id">
+                  <li class="team-member-item is-pop-in">
+                    <span class="member-name" x-text="member.nama"></span>
+                    <span class="member-class" x-text="'Kls ' + member.kelas"></span>
+                  </li>
+                </template>
+              </ul>
+            </article>
+          </template>
+        </div>
       </div>
     </section>
   </main>
