@@ -174,28 +174,45 @@
       x-cloak>
 
       <div class="team-toolbar card-box">
-        <div class="team-setting">
-          <label for="teamCountInput">👥 Jumlah Kelompok:</label>
-          <div class="stepper-box">
-            <button
-              type="button"
-              class="stepper-btn"
-              :disabled="$store.kp.isRevealingTeams"
-              @click="$store.kp.decrementTeams()">−</button>
+        <div class="team-toolbar-controls">
+          <div class="team-setting">
+            <label for="teamCountInput">👥 Jumlah Kelompok:</label>
+            <div class="stepper-box">
+              <button
+                type="button"
+                class="stepper-btn"
+                :disabled="$store.kp.isRevealingTeams"
+                @click="$store.kp.decrementTeams()">−</button>
+              <input
+                id="teamCountInput"
+                type="number"
+                min="2"
+                max="15"
+                class="stepper-input"
+                :disabled="$store.kp.isRevealingTeams"
+                x-model.number="$store.kp.teamCount"
+                @change="$store.kp.normalizeTeamCount()">
+              <button
+                type="button"
+                class="stepper-btn"
+                :disabled="$store.kp.isRevealingTeams"
+                @click="$store.kp.incrementTeams()">+</button>
+            </div>
+          </div>
+
+          <div class="toolbar-speed-box">
+            <div class="mini-speed-head">
+              <label for="teamSpinSpeedRange">⏱️ Jeda per Anak:</label>
+              <span class="mini-speed-badge"><strong x-text="$store.kp.teamSpinSeconds.toFixed(1)"></strong> dtk</span>
+            </div>
             <input
-              id="teamCountInput"
-              type="number"
-              min="2"
-              max="15"
-              class="stepper-input"
-              :disabled="$store.kp.isRevealingTeams"
-              x-model.number="$store.kp.teamCount"
-              @change="$store.kp.normalizeTeamCount()">
-            <button
-              type="button"
-              class="stepper-btn"
-              :disabled="$store.kp.isRevealingTeams"
-              @click="$store.kp.incrementTeams()">+</button>
+              id="teamSpinSpeedRange"
+              type="range"
+              min="0.5"
+              max="5"
+              step="0.5"
+              class="arcade-slider mini-slider"
+              x-model.number="$store.kp.teamSpinSeconds">
           </div>
         </div>
 
@@ -220,7 +237,7 @@
       <div class="teams-empty card-box" x-show="$store.kp.teams.length === 0 && !$store.kp.isRevealingTeams" x-cloak>
         <div class="empty-emoji" aria-hidden="true">🧩</div>
         <h3>Siap Membagi Kelompok Belajar</h3>
-        <p>Tentukan jumlah kelompok di atas, lalu tekan <strong>Acak Tim Seimbang</strong>.</p>
+        <p>Atur jumlah kelompok dan jeda per anak di atas, lalu tekan <strong>Acak Tim Seimbang</strong>.</p>
       </div>
 
       <div class="teams-stage" x-show="$store.kp.teams.length > 0" x-cloak>
@@ -230,21 +247,6 @@
             <span class="mini-wheel-counter">
               Sisa: <strong x-text="$store.kp.teamWheelRemaining.length"></strong>
             </span>
-          </div>
-
-          <div class="mini-speed-box">
-            <div class="mini-speed-head">
-              <label for="teamSpinSpeedRange">⏱️ Jeda per Anak</label>
-              <span class="mini-speed-badge"><strong x-text="$store.kp.teamSpinSeconds.toFixed(1)"></strong> dtk</span>
-            </div>
-            <input
-              id="teamSpinSpeedRange"
-              type="range"
-              min="0.5"
-              max="5"
-              step="0.5"
-              class="arcade-slider mini-slider"
-              x-model.number="$store.kp.teamSpinSeconds">
           </div>
 
           <div class="mini-wheel-wrapper">
