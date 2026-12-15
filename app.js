@@ -28,6 +28,12 @@ document.addEventListener('alpine:init', () => {
 
     teamCount: 4,
     teams: [],
+    isRevealingTeams: false,
+    teamWheelRemaining: [],
+    lastRevealedPick: null,
+    activeHighlightTeam: null,
+    pendingRevealQueue: [],
+    revealAbortFlag: false,
 
     isAdminOpen: false,
     isAdminLoading: false,
@@ -68,7 +74,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     switchTab(tab) {
-      if (this.isSpinning) return;
+      if (this.isSpinning || this.isRevealingTeams) return;
       this.activeTab = tab;
     },
 
@@ -77,14 +83,16 @@ document.addEventListener('alpine:init', () => {
     },
 
     selectAllClasses() {
-      if (this.isSpinning) return;
+      if (this.isSpinning || this.isRevealingTeams) return;
       this.selectedClasses = [];
       this.teams = [];
+      this.teamWheelRemaining = [];
+      this.lastRevealedPick = null;
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
     },
 
     toggleClass(cls) {
-      if (this.isSpinning) return;
+      if (this.isSpinning || this.isRevealingTeams) return;
       const idx = this.selectedClasses.indexOf(cls);
       if (idx === -1) {
         this.selectedClasses.push(cls);
@@ -92,6 +100,8 @@ document.addEventListener('alpine:init', () => {
         this.selectedClasses.splice(idx, 1);
       }
       this.teams = [];
+      this.teamWheelRemaining = [];
+      this.lastRevealedPick = null;
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
     },
 
@@ -205,8 +215,8 @@ document.addEventListener('alpine:init', () => {
         });
 
         if (json && json.success && json.data) {
-          this.teams = json.data.teams || [];
-          this.showToast('Kelompok seimbang berhasil disusun!', 'success');
+          const balancedTeams = json.data.teams || [];
+          this.startAnimatedTeamReveal(balancedTeams);
         } else {
           this.showToast((json && json.message) || 'Gagal membagi tim.', 'error');
         }
@@ -215,6 +225,58 @@ document.addEventListener('alpine:init', () => {
       } finally {
         this.isGeneratingTeams = false;
       }
+    },
+
+    startAnimatedTeamReveal(balancedTeams) {
+      this.revealAbortFlag = false;
+      this.isRevealingTeams = true;
+      this.lastRevealedPick = null;
+      this.activeHighlightTeam = null;
+
+      this.teams = balancedTeams.map((t) => ({
+        teamNumber: t.teamNumber,
+        members: []
+      }));
+
+      const queue = [];
+      const remaining = [];
+      const maxLen = Math.max(...balancedTeams.map((t) => t.members.length));
+
+      for (let round = 0; round < maxLen; round++) {
+        for (let tIdx = 0; tIdx < balancedTeams.length; tIdx++) {
+          const member = balancedTeams[tIdx].members[round];
+          if (member) {
+            queue.push({
+              teamIndex: tIdx,
+              teamNumber: balancedTeams[tIdx].teamNumber,
+              member: member
+            });
+            remaining.push(member);
+          }
+        }
+      }
+
+      this.pendingRevealQueue = queue;
+      this.teamWheelRemaining = remaining;
+
+      window.dispatchEvent(new CustomEvent('kp:run-team-reveal'));
+    },
+
+    skipTeamReveal() {
+      this.revealAbortFlag = true;
+      while (this.pendingRevealQueue.length > 0) {
+        const nextItem = this.pendingRevealQueue.shift();
+        this.teams[nextItem.teamIndex].members.push(nextItem.member);
+        this.lastRevealedPick = {
+          nama: nextItem.member.nama,
+          teamNumber: nextItem.teamNumber
+        };
+      }
+      this.teamWheelRemaining = [];
+      this.activeHighlightTeam = null;
+      this.isRevealingTeams = false;
+      window.dispatchEvent(new CustomEvent('kp:redraw-team-wheel'));
+      this.showToast('Semua anggota kelompok ditampilkan!', 'success');
     },
 
     closeWinnerModal(hideStudent) {
@@ -361,6 +423,7 @@ document.addEventListener('alpine:init', () => {
 
   Alpine.data('kelasPutarApp', () => ({
     currentAngle: 0,
+    teamWheelAngle: 0,
     animFrameId: null,
 
     initApp() {
@@ -369,23 +432,31 @@ document.addEventListener('alpine:init', () => {
 
       this.$nextTick(() => {
         this.drawWheel();
+        this.drawTeamMiniWheel();
       });
 
       window.addEventListener('kp:redraw-wheel', () => {
         this.$nextTick(() => this.drawWheel());
       });
 
+      window.addEventListener('kp:redraw-team-wheel', () => {
+        this.$nextTick(() => this.drawTeamMiniWheel());
+      });
+
+      window.addEventListener('kp:run-team-reveal', () => {
+        this.$nextTick(() => this.animateTeamRevealSequence());
+      });
+
       store.syncPublicData(!hasLocal);
     },
 
-    drawWheel() {
-      const canvas = document.getElementById('wheelCanvas');
+    drawWheelOnCanvas(canvasId, pool, angle, emptyLabel) {
+      const canvas = document.getElementById(canvasId);
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
-      const pool = Alpine.store('kp').wheelPool;
       const size = canvas.width;
       const center = size / 2;
-      const radius = center - 8;
+      const radius = center - 6;
 
       ctx.clearRect(0, 0, size, size);
 
@@ -395,18 +466,20 @@ document.addEventListener('alpine:init', () => {
         ctx.fillStyle = '#f1f5f9';
         ctx.fill();
         ctx.fillStyle = '#475569';
-        ctx.font = '700 22px "Fredoka", sans-serif';
+        ctx.font = `700 ${size < 400 ? 15 : 22}px "Fredoka", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('Semua siswa sudah terpilih!', center, center - 60);
+        ctx.fillText(emptyLabel, center, center - (size < 400 ? 42 : 60));
         return;
       }
 
       const sliceAngle = (Math.PI * 2) / pool.length;
-      const fontSize = pool.length > 40 ? 12 : pool.length > 24 ? 14 : pool.length > 12 ? 17 : 20;
+      const scale = size / 540;
+      const baseFont = pool.length > 40 ? 12 : pool.length > 24 ? 14 : pool.length > 12 ? 17 : 20;
+      const fontSize = Math.max(9, Math.round(baseFont * scale));
 
       for (let i = 0; i < pool.length; i++) {
-        const start = this.currentAngle + i * sliceAngle;
+        const start = angle + i * sliceAngle;
         const end = start + sliceAngle;
         const bgColor = WHEEL_PALETTE[i % WHEEL_PALETTE.length];
 
@@ -417,7 +490,7 @@ document.addEventListener('alpine:init', () => {
         ctx.fillStyle = bgColor;
         ctx.fill();
 
-        ctx.lineWidth = pool.length > 35 ? 1.5 : 2.5;
+        ctx.lineWidth = pool.length > 35 ? 1.2 : 2;
         ctx.strokeStyle = '#0f172a';
         ctx.stroke();
 
@@ -431,9 +504,102 @@ document.addEventListener('alpine:init', () => {
         const isLightSlice = bgColor === '#facc15' || bgColor === '#06b6d4';
         ctx.fillStyle = isLightSlice ? '#0f172a' : '#ffffff';
 
-        const label = pool[i].nama.length > 18 ? pool[i].nama.slice(0, 17) + '…' : pool[i].nama;
-        ctx.fillText(label, radius - 18, 0);
+        const maxChars = size < 400 ? 13 : 18;
+        const label = pool[i].nama.length > maxChars
+          ? pool[i].nama.slice(0, maxChars - 1) + '…'
+          : pool[i].nama;
+        ctx.fillText(label, radius - Math.round(16 * scale), 0);
         ctx.restore();
+      }
+    },
+
+    drawWheel() {
+      const pool = Alpine.store('kp').wheelPool;
+      this.drawWheelOnCanvas('wheelCanvas', pool, this.currentAngle, 'Semua siswa sudah terpilih!');
+    },
+
+    drawTeamMiniWheel() {
+      const pool = Alpine.store('kp').teamWheelRemaining;
+      this.drawWheelOnCanvas('teamMiniWheelCanvas', pool, this.teamWheelAngle, 'Selesai diundi!');
+    },
+
+    spinTeamWheelStep(targetId, stepDurationMs) {
+      return new Promise((resolve) => {
+        const store = Alpine.store('kp');
+        const pool = store.teamWheelRemaining;
+        if (store.revealAbortFlag || pool.length === 0) {
+          resolve();
+          return;
+        }
+
+        const targetIdx = pool.findIndex((s) => s.id === targetId);
+        const safeIdx = targetIdx === -1 ? 0 : targetIdx;
+        const sliceAngle = (Math.PI * 2) / pool.length;
+        const pointerAngle = (Math.PI * 3) / 2;
+        const desiredFinal = pointerAngle - (safeIdx + 0.5) * sliceAngle;
+        const currentNorm = ((this.teamWheelAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const desiredNorm = ((desiredFinal % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const delta = ((desiredNorm - currentNorm) + Math.PI * 2) % (Math.PI * 2);
+
+        const startAngle = this.teamWheelAngle;
+        const targetAngle = startAngle + Math.PI * 4 + delta;
+        const startTime = performance.now();
+
+        const stepFrame = (now) => {
+          if (store.revealAbortFlag) {
+            resolve();
+            return;
+          }
+          const progress = Math.min((now - startTime) / stepDurationMs, 1);
+          const eased = 1 - Math.pow(1 - progress, 2.5);
+          this.teamWheelAngle = startAngle + (targetAngle - startAngle) * eased;
+          this.drawTeamMiniWheel();
+
+          if (progress < 1) {
+            requestAnimationFrame(stepFrame);
+          } else {
+            this.teamWheelAngle = this.teamWheelAngle % (Math.PI * 2);
+            resolve();
+          }
+        };
+
+        requestAnimationFrame(stepFrame);
+      });
+    },
+
+    async animateTeamRevealSequence() {
+      const store = Alpine.store('kp');
+      const totalItems = store.pendingRevealQueue.length;
+      const perStudentSpinMs = totalItems > 30 ? 320 : totalItems > 15 ? 450 : 620;
+
+      this.drawTeamMiniWheel();
+
+      while (store.pendingRevealQueue.length > 0 && !store.revealAbortFlag) {
+        const currentPick = store.pendingRevealQueue[0];
+        await this.spinTeamWheelStep(currentPick.member.id, perStudentSpinMs);
+
+        if (store.revealAbortFlag) break;
+
+        store.pendingRevealQueue.shift();
+        store.teams[currentPick.teamIndex].members.push(currentPick.member);
+        store.teamWheelRemaining = store.teamWheelRemaining.filter(
+          (s) => s.id !== currentPick.member.id
+        );
+        store.lastRevealedPick = {
+          nama: currentPick.member.nama,
+          teamNumber: currentPick.teamNumber
+        };
+        store.activeHighlightTeam = currentPick.teamNumber;
+
+        this.drawTeamMiniWheel();
+        await new Promise((r) => setTimeout(r, 260));
+      }
+
+      if (!store.revealAbortFlag) {
+        store.activeHighlightTeam = null;
+        store.isRevealingTeams = false;
+        this.drawTeamMiniWheel();
+        store.showToast('Kelompok seimbang berhasil disusun!', 'success');
       }
     },
 
