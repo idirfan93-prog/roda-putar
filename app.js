@@ -11,9 +11,112 @@ const WHEEL_PALETTE = [
   '#06b6d4'
 ];
 
+const TEAM_THEMES = {
+  planet: [
+    'Merkurius', 'Venus', 'Bumi', 'Mars', 'Jupiter',
+    'Saturnus', 'Uranus', 'Neptunus', 'Andromeda', 'Orion',
+    'Sirius', 'Vega', 'Altair', 'Polaris', 'Komet'
+  ],
+  animal: [
+    'Komodo', 'Cenderawasih', 'Elang Jawa', 'Harimau', 'Orangutan',
+    'Anoa', 'Maleo', 'Jalak Bali', 'Badak', 'Penyu',
+    'Kancil', 'Bekantan', 'Merak', 'Rusa', 'Lumba-lumba'
+  ],
+  color: [
+    'Merah', 'Hijau', 'Kuning', 'Ungu', 'Biru',
+    'Merah Muda', 'Jingga', 'Toska', 'Emas', 'Perak',
+    'Nila', 'Koral', 'Zamrud', 'Safir', 'Rubi'
+  ]
+};
+
+const SoundFX = {
+  ctx: null,
+
+  ensureContext() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+      }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  },
+
+  playTick(enabled) {
+    if (!enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.035);
+
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  },
+
+  playLand(enabled) {
+    if (!enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.09);
+
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  },
+
+  playFanfare(enabled) {
+    if (!enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const now = ctx.currentTime;
+
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.08;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    });
+  }
+};
+
 document.addEventListener('alpine:init', () => {
   Alpine.store('kp', {
     activeTab: 'wheel',
+    soundEnabled: true,
     isLoading: true,
     isSyncing: false,
     isSpinning: false,
@@ -22,11 +125,14 @@ document.addEventListener('alpine:init', () => {
     allStudents: [],
     classes: [],
     selectedClasses: [],
+    absentIds: [],
+    isAttendanceOpen: false,
     hiddenIds: [],
     spinDuration: 6,
     winnerStudent: null,
 
     teamCount: 4,
+    teamNameTheme: 'number',
     teams: [],
     teamSpinSeconds: 1.5,
     isRevealingTeams: false,
@@ -35,6 +141,7 @@ document.addEventListener('alpine:init', () => {
     activeHighlightTeam: null,
     pendingRevealQueue: [],
     revealAbortFlag: false,
+    swapSelection: null,
 
     isAdminOpen: false,
     isAdminLoading: false,
@@ -42,6 +149,10 @@ document.addEventListener('alpine:init', () => {
     pinInput: '',
     newPinInput: '',
     adminStudents: [],
+    adminSearchQuery: '',
+    adminClassFilter: '',
+    showBulkPaste: false,
+    bulkPasteText: '',
 
     toastMessage: '',
     toastType: 'success',
@@ -54,13 +165,44 @@ document.addEventListener('alpine:init', () => {
       return this.allStudents.filter((s) => this.selectedClasses.includes(s.kelas));
     },
 
+    get presentStudents() {
+      const absentSet = new Set(this.absentIds);
+      return this.filteredStudents.filter((s) => !absentSet.has(s.id));
+    },
+
     get wheelPool() {
       const hiddenSet = new Set(this.hiddenIds);
-      return this.filteredStudents.filter((s) => !hiddenSet.has(s.id));
+      return this.presentStudents.filter((s) => !hiddenSet.has(s.id));
     },
 
     get adminActiveCount() {
       return this.adminStudents.filter((s) => s.status === 'Aktif' && s.nama.trim() !== '').length;
+    },
+
+    get adminAvailableClasses() {
+      const set = new Set();
+      this.adminStudents.forEach((s) => {
+        const k = String(s.kelas || '').trim();
+        if (k) set.add(k);
+      });
+      return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+    },
+
+    get filteredAdminStudents() {
+      const q = this.adminSearchQuery.trim().toLowerCase();
+      const cls = this.adminClassFilter;
+      return this.adminStudents.filter((s) => {
+        if (cls && String(s.kelas || '').trim() !== cls) return false;
+        if (q && !String(s.nama || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+    },
+
+    toggleSound() {
+      this.soundEnabled = !this.soundEnabled;
+      if (this.soundEnabled) {
+        SoundFX.playLand(true);
+      }
     },
 
     showToast(message, type = 'success') {
@@ -77,6 +219,11 @@ document.addEventListener('alpine:init', () => {
     switchTab(tab) {
       if (this.isSpinning || this.isRevealingTeams) return;
       this.activeTab = tab;
+      if (tab === 'wheel') {
+        window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
+      } else {
+        window.dispatchEvent(new CustomEvent('kp:redraw-team-wheel'));
+      }
     },
 
     isClassSelected(cls) {
@@ -89,6 +236,8 @@ document.addEventListener('alpine:init', () => {
       this.teams = [];
       this.teamWheelRemaining = [];
       this.lastRevealedPick = null;
+      this.swapSelection = null;
+      this.normalizeTeamCount();
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
     },
 
@@ -103,7 +252,44 @@ document.addEventListener('alpine:init', () => {
       this.teams = [];
       this.teamWheelRemaining = [];
       this.lastRevealedPick = null;
+      this.swapSelection = null;
+      this.normalizeTeamCount();
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
+    },
+
+    isStudentAbsent(id) {
+      return this.absentIds.includes(id);
+    },
+
+    toggleAbsentStudent(id) {
+      const idx = this.absentIds.indexOf(id);
+      if (idx === -1) {
+        this.absentIds.push(id);
+      } else {
+        this.absentIds.splice(idx, 1);
+      }
+      this.normalizeTeamCount();
+      window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
+    },
+
+    clearAbsentStudents() {
+      this.absentIds = [];
+      this.normalizeTeamCount();
+      window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
+    },
+
+    getTeamDisplayName(teamNumber) {
+      const idx = Math.max(0, Number(teamNumber) - 1);
+      if (this.teamNameTheme === 'planet') {
+        return 'Kelompok ' + (TEAM_THEMES.planet[idx] || teamNumber);
+      }
+      if (this.teamNameTheme === 'animal') {
+        return 'Tim ' + (TEAM_THEMES.animal[idx] || teamNumber);
+      }
+      if (this.teamNameTheme === 'color') {
+        return 'Tim ' + (TEAM_THEMES.color[idx] || teamNumber);
+      }
+      return 'Kelompok ' + teamNumber;
     },
 
     hydrateFromLocalCache() {
@@ -136,6 +322,7 @@ document.addEventListener('alpine:init', () => {
           this.selectedClasses = this.selectedClasses.filter((c) => this.classes.includes(c));
           const activeIdSet = new Set(this.allStudents.map((s) => s.id));
           this.hiddenIds = this.hiddenIds.filter((id) => activeIdSet.has(id));
+          this.absentIds = this.absentIds.filter((id) => activeIdSet.has(id));
           this.normalizeTeamCount();
           localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify({
             students: this.allStudents,
@@ -174,7 +361,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     normalizeTeamCount() {
-      const maxTeams = Math.max(2, Math.min(15, this.filteredStudents.length || 15));
+      const availableCount = this.presentStudents.length || 15;
+      const maxTeams = Math.max(2, Math.min(15, availableCount));
       const parsed = parseInt(this.teamCount, 10);
       if (isNaN(parsed) || parsed < 2) {
         this.teamCount = 2;
@@ -187,7 +375,7 @@ document.addEventListener('alpine:init', () => {
 
     incrementTeams() {
       this.normalizeTeamCount();
-      const maxTeams = Math.max(2, Math.min(15, this.filteredStudents.length));
+      const maxTeams = Math.max(2, Math.min(15, this.presentStudents.length));
       if (this.teamCount < maxTeams) {
         this.teamCount++;
       }
@@ -201,17 +389,19 @@ document.addEventListener('alpine:init', () => {
     },
 
     async generateTeams() {
-      if (this.filteredStudents.length < 2) {
-        this.showToast('Minimal dibutuhkan 2 siswa untuk membuat tim.', 'error');
+      if (this.presentStudents.length < 2) {
+        this.showToast('Minimal dibutuhkan 2 siswa hadir untuk membuat tim.', 'error');
         return;
       }
 
       this.normalizeTeamCount();
+      this.swapSelection = null;
       this.isGeneratingTeams = true;
       try {
         const json = await this.postApi({
           action: 'generateTeams',
           selectedClasses: this.selectedClasses,
+          excludedIds: this.absentIds,
           teamCount: this.teamCount
         });
 
@@ -276,8 +466,72 @@ document.addEventListener('alpine:init', () => {
       this.teamWheelRemaining = [];
       this.activeHighlightTeam = null;
       this.isRevealingTeams = false;
+      SoundFX.playFanfare(this.soundEnabled);
       window.dispatchEvent(new CustomEvent('kp:redraw-team-wheel'));
       this.showToast('Semua anggota kelompok ditampilkan!', 'success');
+    },
+
+    isMemberSelectedForSwap(teamIdx, memberIdx) {
+      if (!this.swapSelection) return false;
+      return this.swapSelection.teamIdx === teamIdx && this.swapSelection.memberIdx === memberIdx;
+    },
+
+    handleMemberClickForSwap(teamIdx, memberIdx) {
+      if (this.isRevealingTeams) return;
+      const clickedMember = this.teams[teamIdx].members[memberIdx];
+      if (!clickedMember) return;
+
+      if (!this.swapSelection) {
+        this.swapSelection = {
+          teamIdx: teamIdx,
+          memberIdx: memberIdx,
+          nama: clickedMember.nama
+        };
+        SoundFX.playTick(this.soundEnabled);
+        return;
+      }
+
+      if (this.swapSelection.teamIdx === teamIdx && this.swapSelection.memberIdx === memberIdx) {
+        this.swapSelection = null;
+        return;
+      }
+
+      if (this.swapSelection.teamIdx === teamIdx) {
+        this.swapSelection = {
+          teamIdx: teamIdx,
+          memberIdx: memberIdx,
+          nama: clickedMember.nama
+        };
+        return;
+      }
+
+      const firstTeam = this.teams[this.swapSelection.teamIdx];
+      const secondTeam = this.teams[teamIdx];
+      const firstMember = firstTeam.members[this.swapSelection.memberIdx];
+
+      firstTeam.members.splice(this.swapSelection.memberIdx, 1, clickedMember);
+      secondTeam.members.splice(memberIdx, 1, firstMember);
+
+      this.swapSelection = null;
+      SoundFX.playLand(this.soundEnabled);
+      this.showToast(`Berhasil menukar ${firstMember.nama} ↔ ${clickedMember.nama}`, 'success');
+    },
+
+    async copyTeamsToClipboard() {
+      if (this.teams.length === 0) return;
+      const lines = this.teams.map((t) => {
+        const title = this.getTeamDisplayName(t.teamNumber);
+        const members = t.members.map((m, i) => `${i + 1}. ${m.nama} (Kls ${m.kelas})`).join('\n');
+        return `*${title}*\n${members}`;
+      });
+      const fullText = `📋 *Pembagian Kelompok KelasPutar*\n\n${lines.join('\n\n')}`;
+
+      try {
+        await navigator.clipboard.writeText(fullText);
+        this.showToast('Susunan kelompok berhasil disalin!', 'success');
+      } catch (err) {
+        this.showToast('Gagal menyalin teks ke clipboard.', 'error');
+      }
     },
 
     closeWinnerModal(hideStudent) {
@@ -299,6 +553,7 @@ document.addEventListener('alpine:init', () => {
 
     closeAdminModal() {
       this.isAdminOpen = false;
+      this.showBulkPaste = false;
     },
 
     async submitAdminPin() {
@@ -352,7 +607,7 @@ document.addEventListener('alpine:init', () => {
         return;
       }
       const uniqueSuffix = Date.now().toString().slice(-4) + Math.floor(Math.random() * 90 + 10);
-      const defaultClass = this.classes[0] || '5';
+      const defaultClass = this.adminClassFilter || this.classes[0] || '5';
       this.adminStudents.unshift({
         id: 'SIS-' + uniqueSuffix,
         nama: '',
@@ -363,8 +618,50 @@ document.addEventListener('alpine:init', () => {
       });
     },
 
-    removeAdminStudentRow(idx) {
-      this.adminStudents.splice(idx, 1);
+    removeAdminStudentById(id) {
+      const idx = this.adminStudents.findIndex((s) => s.id === id);
+      if (idx !== -1) {
+        this.adminStudents.splice(idx, 1);
+      }
+    },
+
+    processBulkPaste() {
+      const lines = this.bulkPasteText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) {
+        this.showToast('Tempel daftar nama siswa terlebih dahulu.', 'error');
+        return;
+      }
+
+      let added = 0;
+      const fallbackClass = this.adminClassFilter || this.classes[0] || '5';
+
+      for (let i = 0; i < lines.length; i++) {
+        if (this.adminActiveCount + added >= 60) {
+          break;
+        }
+        const parts = lines[i].split(/\t|,|;/).map((p) => p.trim());
+        const nama = (parts[0] || '').slice(0, 40);
+        if (!nama) continue;
+
+        const kelas = (parts[1] || fallbackClass).slice(0, 12);
+        const genderRaw = String(parts[2] || 'L').toUpperCase();
+        const gender = genderRaw === 'P' ? 'P' : 'L';
+        const suffix = (Date.now() + i).toString().slice(-4) + Math.floor(Math.random() * 90 + 10);
+
+        this.adminStudents.push({
+          id: 'SIS-' + suffix,
+          nama: nama,
+          kelas: kelas,
+          gender: gender,
+          kategori: 'Reguler',
+          status: 'Aktif'
+        });
+        added++;
+      }
+
+      this.bulkPasteText = '';
+      this.showBulkPaste = false;
+      this.showToast(`${added} siswa berhasil ditambahkan. Klik Simpan ke Sheets.`, 'success');
     },
 
     async saveAdminStudents() {
@@ -389,7 +686,7 @@ document.addEventListener('alpine:init', () => {
           this.showToast((json && json.message) || 'Gagal menyimpan data.', 'error');
         }
       } catch (err) {
-        this.showToast('Gagal menyimpan perubahan ke Google Sheets.', 'error');
+        this.showToast(err.message || 'Gagal menyimpan perubahan ke Google Sheets.', 'error');
       } finally {
         this.isAdminLoading = false;
       }
@@ -419,6 +716,25 @@ document.addEventListener('alpine:init', () => {
       } finally {
         this.isAdminLoading = false;
       }
+    },
+
+    async resetSessionHistory() {
+      this.isAdminLoading = true;
+      try {
+        const json = await this.postApi({
+          action: 'resetHistory',
+          token: this.adminToken
+        });
+        if (json && json.success) {
+          this.showToast(json.message || 'Riwayat sesi dibersihkan.', 'success');
+        } else {
+          this.showToast((json && json.message) || 'Gagal menghapus riwayat.', 'error');
+        }
+      } catch (err) {
+        this.showToast(err.message || 'Gagal menghubungi server.', 'error');
+      } finally {
+        this.isAdminLoading = false;
+      }
     }
   });
 
@@ -426,6 +742,7 @@ document.addEventListener('alpine:init', () => {
     currentAngle: 0,
     teamWheelAngle: 0,
     animFrameId: null,
+    lastTickSliceIndex: -1,
 
     initApp() {
       const store = Alpine.store('kp');
@@ -451,15 +768,34 @@ document.addEventListener('alpine:init', () => {
       store.syncPublicData(!hasLocal);
     },
 
-    drawWheelOnCanvas(canvasId, pool, angle, emptyLabel) {
+    toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    },
+
+    setupHiDpiCanvas(canvas, logicalSize) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetPx = logicalSize * dpr;
+      if (canvas.width !== targetPx || canvas.height !== targetPx) {
+        canvas.width = targetPx;
+        canvas.height = targetPx;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return ctx;
+    },
+
+    drawWheelOnCanvas(canvasId, logicalSize, pool, angle, emptyLabel) {
       const canvas = document.getElementById(canvasId);
       if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      const size = canvas.width;
-      const center = size / 2;
+      const ctx = this.setupHiDpiCanvas(canvas, logicalSize);
+      const center = logicalSize / 2;
       const radius = center - 6;
 
-      ctx.clearRect(0, 0, size, size);
+      ctx.clearRect(0, 0, logicalSize, logicalSize);
 
       if (pool.length === 0) {
         ctx.beginPath();
@@ -467,15 +803,15 @@ document.addEventListener('alpine:init', () => {
         ctx.fillStyle = '#f1f5f9';
         ctx.fill();
         ctx.fillStyle = '#475569';
-        ctx.font = `700 ${size < 400 ? 15 : 22}px "Fredoka", sans-serif`;
+        ctx.font = `700 ${logicalSize < 400 ? 15 : 22}px "Fredoka", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(emptyLabel, center, center - (size < 400 ? 42 : 60));
+        ctx.fillText(emptyLabel, center, center - (logicalSize < 400 ? 42 : 60));
         return;
       }
 
       const sliceAngle = (Math.PI * 2) / pool.length;
-      const scale = size / 540;
+      const scale = logicalSize / 540;
       const baseFont = pool.length > 40 ? 12 : pool.length > 24 ? 14 : pool.length > 12 ? 17 : 20;
       const fontSize = Math.max(9, Math.round(baseFont * scale));
 
@@ -505,7 +841,7 @@ document.addEventListener('alpine:init', () => {
         const isLightSlice = bgColor === '#facc15' || bgColor === '#06b6d4';
         ctx.fillStyle = isLightSlice ? '#0f172a' : '#ffffff';
 
-        const maxChars = size < 400 ? 13 : 18;
+        const maxChars = logicalSize < 400 ? 13 : 18;
         const label = pool[i].nama.length > maxChars
           ? pool[i].nama.slice(0, maxChars - 1) + '…'
           : pool[i].nama;
@@ -516,12 +852,140 @@ document.addEventListener('alpine:init', () => {
 
     drawWheel() {
       const pool = Alpine.store('kp').wheelPool;
-      this.drawWheelOnCanvas('wheelCanvas', pool, this.currentAngle, 'Semua siswa sudah terpilih!');
+      this.drawWheelOnCanvas('wheelCanvas', 540, pool, this.currentAngle, 'Semua siswa sudah terpilih!');
     },
 
     drawTeamMiniWheel() {
       const pool = Alpine.store('kp').teamWheelRemaining;
-      this.drawWheelOnCanvas('teamMiniWheelCanvas', pool, this.teamWheelAngle, 'Selesai diundi!');
+      this.drawWheelOnCanvas('teamMiniWheelCanvas', 320, pool, this.teamWheelAngle, 'Selesai diundi!');
+    },
+
+    getSliceIndexAtPointer(angle, count) {
+      if (count <= 0) return -1;
+      const pointerAngle = (Math.PI * 3) / 2;
+      const normalized = ((pointerAngle - angle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const sliceAngle = (Math.PI * 2) / count;
+      return Math.floor(normalized / sliceAngle) % count;
+    },
+
+    spinWheel() {
+      const store = Alpine.store('kp');
+      const pool = store.wheelPool;
+      if (store.isSpinning || pool.length === 0) return;
+
+      if (this.animFrameId) {
+        cancelAnimationFrame(this.animFrameId);
+        this.animFrameId = null;
+      }
+
+      SoundFX.ensureContext();
+      store.isSpinning = true;
+      store.winnerStudent = null;
+      this.lastTickSliceIndex = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+
+      const durationSec = Math.max(2, Math.min(120, Number(store.spinDuration) || 6));
+      const durationMs = durationSec * 1000;
+      const extraSpins = Math.max(5, Math.round(durationSec * 1.4));
+      const randomOffset = Math.random() * Math.PI * 2;
+      const startAngle = this.currentAngle;
+      const targetAngle = startAngle + extraSpins * Math.PI * 2 + randomOffset;
+      const startTime = performance.now();
+
+      const animate = (now) => {
+        const elapsed = now - startTime;
+        const progress = Math.min(elapsed / durationMs, 1);
+        const eased = 1 - Math.pow(1 - progress, 2.2);
+
+        this.currentAngle = startAngle + (targetAngle - startAngle) * eased;
+        this.drawWheel();
+
+        const currentIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+        if (currentIdx !== this.lastTickSliceIndex) {
+          this.lastTickSliceIndex = currentIdx;
+          SoundFX.playTick(store.soundEnabled);
+        }
+
+        if (progress < 1) {
+          this.animFrameId = requestAnimationFrame(animate);
+        } else {
+          this.animFrameId = null;
+          this.currentAngle = this.currentAngle % (Math.PI * 2);
+          store.isSpinning = false;
+          SoundFX.playFanfare(store.soundEnabled);
+          this.resolveWinner(pool);
+        }
+      };
+
+      this.animFrameId = requestAnimationFrame(animate);
+    },
+
+    resolveWinner(pool) {
+      const winnerIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+      Alpine.store('kp').winnerStudent = pool[winnerIdx];
+    },
+
+    hideWinnerFromWheel() {
+      Alpine.store('kp').closeWinnerModal(true);
+    },
+
+    resetWheelPool() {
+      if (this.animFrameId) {
+        cancelAnimationFrame(this.animFrameId);
+        this.animFrameId = null;
+      }
+      Alpine.store('kp').isSpinning = false;
+      Alpine.store('kp').hiddenIds = [];
+      this.drawWheel();
+    },
+
+    launchFlyingCard(studentName, teamNumber, flightMs) {
+      return new Promise((resolve) => {
+        const layer = document.getElementById('flyingCardLayer');
+        const originEl = document.getElementById('miniWheelOrigin');
+        const targetEl = document.getElementById('team-card-' + teamNumber);
+
+        if (!layer || !originEl || !targetEl || typeof HTMLElement.prototype.animate !== 'function') {
+          resolve();
+          return;
+        }
+
+        const startRect = originEl.getBoundingClientRect();
+        const endRect = targetEl.getBoundingClientRect();
+        const startX = startRect.left + startRect.width / 2;
+        const startY = startRect.top + startRect.height / 2;
+        const endX = endRect.left + endRect.width / 2;
+        const endY = endRect.top + Math.min(endRect.height / 2, 75);
+
+        const chip = document.createElement('div');
+        chip.className = 'flying-student-chip';
+        chip.textContent = '✨ ' + studentName;
+        layer.appendChild(chip);
+
+        const anim = chip.animate([
+          {
+            transform: `translate(${startX}px, ${startY}px) translate(-50%, -50%) scale(0.75)`,
+            opacity: 0.95
+          },
+          {
+            transform: `translate(${(startX + endX) / 2}px, ${Math.min(startY, endY) - 45}px) translate(-50%, -50%) scale(1.12)`,
+            opacity: 1,
+            offset: 0.55
+          },
+          {
+            transform: `translate(${endX}px, ${endY}px) translate(-50%, -50%) scale(0.88)`,
+            opacity: 0.25
+          }
+        ], {
+          duration: Math.max(240, flightMs),
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'forwards'
+        });
+
+        anim.onfinish = () => {
+          chip.remove();
+          resolve();
+        };
+      });
     },
 
     spinTeamWheelStep(targetId, stepDurationMs) {
@@ -545,6 +1009,7 @@ document.addEventListener('alpine:init', () => {
         const startAngle = this.teamWheelAngle;
         const targetAngle = startAngle + Math.PI * 4 + delta;
         const startTime = performance.now();
+        let lastMiniTick = this.getSliceIndexAtPointer(this.teamWheelAngle, pool.length);
 
         const stepFrame = (now) => {
           if (store.revealAbortFlag) {
@@ -552,9 +1017,15 @@ document.addEventListener('alpine:init', () => {
             return;
           }
           const progress = Math.min((now - startTime) / stepDurationMs, 1);
-          const eased = 1 - Math.pow(1 - progress, 2.5);
+          const eased = 1 - Math.pow(1 - progress, 2.3);
           this.teamWheelAngle = startAngle + (targetAngle - startAngle) * eased;
           this.drawTeamMiniWheel();
+
+          const currMiniIdx = this.getSliceIndexAtPointer(this.teamWheelAngle, pool.length);
+          if (currMiniIdx !== lastMiniTick) {
+            lastMiniTick = currMiniIdx;
+            SoundFX.playTick(store.soundEnabled);
+          }
 
           if (progress < 1) {
             requestAnimationFrame(stepFrame);
@@ -570,17 +1041,24 @@ document.addEventListener('alpine:init', () => {
 
     async animateTeamRevealSequence() {
       const store = Alpine.store('kp');
-
+      SoundFX.ensureContext();
       this.drawTeamMiniWheel();
 
       while (store.pendingRevealQueue.length > 0 && !store.revealAbortFlag) {
         const currentPick = store.pendingRevealQueue[0];
         const totalStepMs = Math.max(0.5, Math.min(5, Number(store.teamSpinSeconds) || 1.5)) * 1000;
-        const spinMs = Math.round(totalStepMs * 0.72);
-        const pauseMs = Math.round(totalStepMs * 0.28);
+        const spinMs = Math.round(totalStepMs * 0.58);
+        const flightMs = Math.round(totalStepMs * 0.42);
 
         await this.spinTeamWheelStep(currentPick.member.id, spinMs);
+        if (store.revealAbortFlag) break;
 
+        store.lastRevealedPick = {
+          nama: currentPick.member.nama,
+          teamNumber: currentPick.teamNumber
+        };
+
+        await this.launchFlyingCard(currentPick.member.nama, currentPick.teamNumber, flightMs);
         if (store.revealAbortFlag) break;
 
         store.pendingRevealQueue.shift();
@@ -588,86 +1066,18 @@ document.addEventListener('alpine:init', () => {
         store.teamWheelRemaining = store.teamWheelRemaining.filter(
           (s) => s.id !== currentPick.member.id
         );
-        store.lastRevealedPick = {
-          nama: currentPick.member.nama,
-          teamNumber: currentPick.teamNumber
-        };
         store.activeHighlightTeam = currentPick.teamNumber;
-
+        SoundFX.playLand(store.soundEnabled);
         this.drawTeamMiniWheel();
-        await new Promise((r) => setTimeout(r, pauseMs));
       }
 
       if (!store.revealAbortFlag) {
         store.activeHighlightTeam = null;
         store.isRevealingTeams = false;
         this.drawTeamMiniWheel();
+        SoundFX.playFanfare(store.soundEnabled);
         store.showToast('Kelompok seimbang berhasil disusun!', 'success');
       }
-    },
-
-    spinWheel() {
-      const store = Alpine.store('kp');
-      const pool = store.wheelPool;
-      if (store.isSpinning || pool.length === 0) return;
-
-      if (this.animFrameId) {
-        cancelAnimationFrame(this.animFrameId);
-        this.animFrameId = null;
-      }
-
-      store.isSpinning = true;
-      store.winnerStudent = null;
-
-      const durationSec = Math.max(2, Math.min(120, Number(store.spinDuration) || 6));
-      const durationMs = durationSec * 1000;
-      const extraSpins = Math.max(5, Math.round(durationSec * 1.4));
-      const randomOffset = Math.random() * Math.PI * 2;
-      const startAngle = this.currentAngle;
-      const targetAngle = startAngle + extraSpins * Math.PI * 2 + randomOffset;
-      const startTime = performance.now();
-
-      const animate = (now) => {
-        const elapsed = now - startTime;
-        const progress = Math.min(elapsed / durationMs, 1);
-        const eased = 1 - Math.pow(1 - progress, 2.2);
-
-        this.currentAngle = startAngle + (targetAngle - startAngle) * eased;
-        this.drawWheel();
-
-        if (progress < 1) {
-          this.animFrameId = requestAnimationFrame(animate);
-        } else {
-          this.animFrameId = null;
-          this.currentAngle = this.currentAngle % (Math.PI * 2);
-          store.isSpinning = false;
-          this.resolveWinner(pool);
-        }
-      };
-
-      this.animFrameId = requestAnimationFrame(animate);
-    },
-
-    resolveWinner(pool) {
-      const pointerAngle = (Math.PI * 3) / 2;
-      const normalized = ((pointerAngle - this.currentAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
-      const sliceAngle = (Math.PI * 2) / pool.length;
-      const winnerIdx = Math.floor(normalized / sliceAngle) % pool.length;
-      Alpine.store('kp').winnerStudent = pool[winnerIdx];
-    },
-
-    hideWinnerFromWheel() {
-      Alpine.store('kp').closeWinnerModal(true);
-    },
-
-    resetWheelPool() {
-      if (this.animFrameId) {
-        cancelAnimationFrame(this.animFrameId);
-        this.animFrameId = null;
-      }
-      Alpine.store('kp').isSpinning = false;
-      Alpine.store('kp').hiddenIds = [];
-      this.drawWheel();
     }
   }));
 });
