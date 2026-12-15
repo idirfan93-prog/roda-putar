@@ -333,9 +333,10 @@
               <ul class="team-member-list">
                 <template x-for="(member, mIdx) in team.members" :key="member.id">
                   <li
+                    :id="'member-item-' + member.id"
                     class="team-member-item is-pop-in"
                     :class="{
-                      'is-swappable': !$store.kp.isRevealingTeams,
+                      'is-swappable': !$store.kp.isRevealingTeams && !$store.kp.isSwappingMembers,
                       'is-swap-selected': $store.kp.isMemberSelectedForSwap(tIdx, mIdx)
                     }"
                     @click="$store.kp.handleMemberClickForSwap(tIdx, mIdx)">
