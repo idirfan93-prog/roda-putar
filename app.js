@@ -29,6 +29,25 @@ const TEAM_THEMES = {
   ]
 };
 
+const MULTI_PRESETS = {
+  upacara: [
+    'Pemimpin Upacara',
+    'Pengibar Bendera 1',
+    'Pengibar Bendera 2',
+    'Pengibar Bendera 3',
+    'Pembaca UUD 1945',
+    'Pembaca Doa',
+    'Dirigen Lagu'
+  ],
+  piket: [
+    'Piket 1',
+    'Piket 2',
+    'Piket 3',
+    'Piket 4',
+    'Piket 5'
+  ]
+};
+
 const SoundFX = {
   ctx: null,
 
@@ -110,6 +129,31 @@ const SoundFX = {
       osc.start(start);
       osc.stop(start + 0.25);
     });
+  },
+
+  playBell(enabled) {
+    if (!enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const chimes = [880, 659.25, 880];
+    const now = ctx.currentTime;
+
+    chimes.forEach((freq, idx) => {
+      const start = now + idx * 0.18;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.18, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
   }
 };
 
@@ -182,6 +226,8 @@ document.addEventListener('alpine:init', () => {
     isLoading: true,
     isSyncing: false,
     isSpinning: false,
+    isMultiSpinning: false,
+    abortMultiSpin: false,
     isGeneratingTeams: false,
 
     allStudents: [],
@@ -190,6 +236,17 @@ document.addEventListener('alpine:init', () => {
     absentIds: [],
     isAttendanceOpen: false,
     hiddenIds: [],
+
+    wheelMode: 'single',
+    questionMin: 1,
+    questionMax: 20,
+    usedQuestionNumbers: [],
+    winnerQuestionNumber: null,
+
+    multiPreset: 'upacara',
+    multiPickCount: 7,
+    multiPickResults: [],
+
     spinDuration: 6,
     winnerStudent: null,
 
@@ -206,16 +263,23 @@ document.addEventListener('alpine:init', () => {
     swapSelection: null,
     isSwappingMembers: false,
 
+    timerTotalSec: 0,
+    timerRemainingSec: 0,
+    isTimerRunning: false,
+    timerIntervalId: null,
+
     isAdminOpen: false,
     isAdminLoading: false,
     adminToken: '',
     pinInput: '',
     newPinInput: '',
+    adminSubTab: 'students',
     adminStudents: [],
     adminSearchQuery: '',
     adminClassFilter: '',
     showBulkPaste: false,
     bulkPasteText: '',
+    pairRules: [],
 
     toastMessage: '',
     toastType: 'success',
@@ -236,6 +300,35 @@ document.addEventListener('alpine:init', () => {
     get wheelPool() {
       const hiddenSet = new Set(this.hiddenIds);
       return this.presentStudents.filter((s) => !hiddenSet.has(s.id));
+    },
+
+    get availableQuestionNumbers() {
+      const min = Math.max(1, Math.min(200, parseInt(this.questionMin, 10) || 1));
+      const max = Math.max(min, Math.min(200, parseInt(this.questionMax, 10) || min));
+      const usedSet = new Set(this.usedQuestionNumbers);
+      const list = [];
+      for (let n = min; n <= max; n++) {
+        if (!usedSet.has(n)) {
+          list.push(n);
+        }
+      }
+      return list;
+    },
+
+    get availableQuestionCount() {
+      return this.availableQuestionNumbers.length;
+    },
+
+    get formattedTimer() {
+      const sec = Math.max(0, this.timerRemainingSec);
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    },
+
+    get timerProgressPct() {
+      if (this.timerTotalSec <= 0) return 0;
+      return Math.max(0, Math.min(100, Math.round((this.timerRemainingSec / this.timerTotalSec) * 100)));
     },
 
     get adminActiveCount() {
@@ -280,7 +373,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     switchTab(tab) {
-      if (this.isSpinning || this.isRevealingTeams) return;
+      if (this.isSpinning || this.isMultiSpinning || this.isRevealingTeams) return;
       this.activeTab = tab;
       if (tab === 'wheel') {
         window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
@@ -294,7 +387,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     selectAllClasses() {
-      if (this.isSpinning || this.isRevealingTeams) return;
+      if (this.isSpinning || this.isMultiSpinning || this.isRevealingTeams) return;
       this.selectedClasses = [];
       this.teams = [];
       this.teamWheelRemaining = [];
@@ -305,7 +398,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     toggleClass(cls) {
-      if (this.isSpinning || this.isRevealingTeams) return;
+      if (this.isSpinning || this.isMultiSpinning || this.isRevealingTeams) return;
       const idx = this.selectedClasses.indexOf(cls);
       if (idx === -1) {
         this.selectedClasses.push(cls);
@@ -339,6 +432,111 @@ document.addEventListener('alpine:init', () => {
       this.absentIds = [];
       this.normalizeTeamCount();
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
+    },
+
+    syncQuestionPool() {
+      const min = Math.max(1, Math.min(200, parseInt(this.questionMin, 10) || 1));
+      const max = Math.max(min, Math.min(200, parseInt(this.questionMax, 10) || min));
+      this.questionMin = min;
+      this.questionMax = max;
+      this.usedQuestionNumbers = this.usedQuestionNumbers.filter((n) => n >= min && n <= max);
+    },
+
+    pickRandomQuestionNumber() {
+      this.syncQuestionPool();
+      let pool = this.availableQuestionNumbers;
+      if (pool.length === 0) {
+        this.usedQuestionNumbers = [];
+        pool = this.availableQuestionNumbers;
+      }
+      const chosen = pool[Math.floor(Math.random() * pool.length)];
+      this.usedQuestionNumbers.push(chosen);
+      return chosen;
+    },
+
+    resetUsedQuestions() {
+      this.usedQuestionNumbers = [];
+      this.showToast('Daftar nomor soal sudah di-reset.', 'success');
+    },
+
+    applyMultiPreset() {
+      if (this.multiPreset === 'upacara') {
+        this.multiPickCount = MULTI_PRESETS.upacara.length;
+      } else if (this.multiPreset === 'piket') {
+        this.multiPickCount = MULTI_PRESETS.piket.length;
+      }
+    },
+
+    getMultiRoleLabels(count) {
+      if (this.multiPreset === 'upacara') {
+        return MULTI_PRESETS.upacara.slice();
+      }
+      if (this.multiPreset === 'piket') {
+        return MULTI_PRESETS.piket.slice();
+      }
+      const safeCount = Math.max(2, Math.min(15, parseInt(count, 10) || 3));
+      const roles = [];
+      for (let i = 1; i <= safeCount; i++) {
+        roles.push('Terpilih #' + i);
+      }
+      return roles;
+    },
+
+    async copyMultiPickResults() {
+      if (this.multiPickResults.length === 0) return;
+      const lines = this.multiPickResults.map((r, idx) => `${idx + 1}. ${r.role}: ${r.nama} (Kls ${r.kelas})`);
+      const title = this.multiPreset === 'upacara' ? 'Daftar Petugas Upacara' : 'Daftar Siswa Terpilih';
+      try {
+        await navigator.clipboard.writeText(`📋 *${title}*\n\n${lines.join('\n')}`);
+        this.showToast('Daftar terpilih berhasil disalin!', 'success');
+      } catch (err) {
+        this.showToast('Gagal menyalin teks.', 'error');
+      }
+    },
+
+    setDiscussionTimer(minutes) {
+      if (this.timerIntervalId) {
+        clearInterval(this.timerIntervalId);
+        this.timerIntervalId = null;
+      }
+      const secs = Math.max(10, Math.round(Number(minutes) * 60));
+      this.timerTotalSec = secs;
+      this.timerRemainingSec = secs;
+      this.isTimerRunning = false;
+    },
+
+    toggleDiscussionTimer() {
+      if (this.timerRemainingSec <= 0) return;
+      if (this.isTimerRunning) {
+        clearInterval(this.timerIntervalId);
+        this.timerIntervalId = null;
+        this.isTimerRunning = false;
+        return;
+      }
+
+      SoundFX.ensureContext();
+      this.isTimerRunning = true;
+      this.timerIntervalId = setInterval(() => {
+        if (this.timerRemainingSec > 1) {
+          this.timerRemainingSec--;
+        } else {
+          this.timerRemainingSec = 0;
+          clearInterval(this.timerIntervalId);
+          this.timerIntervalId = null;
+          this.isTimerRunning = false;
+          SoundFX.playBell(this.soundEnabled);
+          this.showToast('⏰ Waktu diskusi kelompok telah selesai!', 'success');
+        }
+      }, 1000);
+    },
+
+    resetDiscussionTimer() {
+      if (this.timerIntervalId) {
+        clearInterval(this.timerIntervalId);
+        this.timerIntervalId = null;
+      }
+      this.isTimerRunning = false;
+      this.timerRemainingSec = this.timerTotalSec;
     },
 
     getTeamDisplayName(teamNumber) {
@@ -619,11 +817,13 @@ document.addEventListener('alpine:init', () => {
         }
       }
       this.winnerStudent = null;
+      this.winnerQuestionNumber = null;
       window.dispatchEvent(new CustomEvent('kp:redraw-wheel'));
     },
 
     async openAdminModal() {
       this.isAdminOpen = true;
+      this.adminSubTab = 'students';
       if (this.adminToken) {
         await this.loadAdminStudents();
       }
@@ -662,18 +862,61 @@ document.addEventListener('alpine:init', () => {
     async loadAdminStudents() {
       this.isAdminLoading = true;
       try {
-        const json = await this.postApi({
-          action: 'getAdminStudents',
-          token: this.adminToken
-        });
-        if (json && json.success && json.data) {
-          this.adminStudents = json.data.students || [];
+        const [resStudents, resRules] = await Promise.all([
+          this.postApi({ action: 'getAdminStudents', token: this.adminToken }),
+          this.postApi({ action: 'getPairRules', token: this.adminToken })
+        ]);
+
+        if (resStudents && resStudents.success && resStudents.data) {
+          this.adminStudents = resStudents.data.students || [];
         } else {
           this.adminToken = '';
-          this.showToast((json && json.message) || 'Sesi berakhir.', 'error');
+          this.showToast((resStudents && resStudents.message) || 'Sesi berakhir.', 'error');
+          return;
+        }
+
+        if (resRules && resRules.success && resRules.data) {
+          this.pairRules = resRules.data.rules || [];
         }
       } catch (err) {
         this.showToast(err.message || 'Gagal memuat daftar siswa admin.', 'error');
+      } finally {
+        this.isAdminLoading = false;
+      }
+    },
+
+    openAdminRulesTab() {
+      this.adminSubTab = 'rules';
+    },
+
+    addPairRuleRow() {
+      this.pairRules.push({
+        idA: '',
+        type: 'separate',
+        idB: ''
+      });
+    },
+
+    removePairRuleRow(idx) {
+      this.pairRules.splice(idx, 1);
+    },
+
+    async savePairRules() {
+      this.isAdminLoading = true;
+      try {
+        const json = await this.postApi({
+          action: 'savePairRules',
+          token: this.adminToken,
+          rules: this.pairRules
+        });
+        if (json && json.success) {
+          this.pairRules = (json.data && json.data.rules) ? json.data.rules : this.pairRules;
+          this.showToast(json.message || 'Aturan pasangan tersimpan.', 'success');
+        } else {
+          this.showToast((json && json.message) || 'Gagal menyimpan aturan.', 'error');
+        }
+      } catch (err) {
+        this.showToast(err.message || 'Gagal menyimpan aturan pasangan.', 'error');
       } finally {
         this.isAdminLoading = false;
       }
@@ -854,6 +1097,10 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
+    printTeamsSheet() {
+      window.print();
+    },
+
     setupHiDpiCanvas(canvas, logicalSize) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetPx = logicalSize * dpr;
@@ -946,60 +1193,133 @@ document.addEventListener('alpine:init', () => {
       return Math.floor(normalized / sliceAngle) % count;
     },
 
-    spinWheel() {
+    startWheelAction() {
       const store = Alpine.store('kp');
-      const pool = store.wheelPool;
-      if (store.isSpinning || pool.length === 0) return;
-
-      if (this.animFrameId) {
-        cancelAnimationFrame(this.animFrameId);
-        this.animFrameId = null;
+      if (store.wheelMode === 'multipick') {
+        this.runMultiPickSequence();
+      } else {
+        this.spinWheel();
       }
-
-      SoundFX.ensureContext();
-      store.isSpinning = true;
-      store.winnerStudent = null;
-      this.lastTickSliceIndex = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
-
-      const durationSec = Math.max(2, Math.min(120, Number(store.spinDuration) || 6));
-      const durationMs = durationSec * 1000;
-      const extraSpins = Math.max(5, Math.round(durationSec * 1.4));
-      const randomOffset = Math.random() * Math.PI * 2;
-      const startAngle = this.currentAngle;
-      const targetAngle = startAngle + extraSpins * Math.PI * 2 + randomOffset;
-      const startTime = performance.now();
-
-      const animate = (now) => {
-        const elapsed = now - startTime;
-        const progress = Math.min(elapsed / durationMs, 1);
-        const eased = 1 - Math.pow(1 - progress, 2.2);
-
-        this.currentAngle = startAngle + (targetAngle - startAngle) * eased;
-        this.drawWheel();
-
-        const currentIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
-        if (currentIdx !== this.lastTickSliceIndex) {
-          this.lastTickSliceIndex = currentIdx;
-          SoundFX.playTick(store.soundEnabled);
-        }
-
-        if (progress < 1) {
-          this.animFrameId = requestAnimationFrame(animate);
-        } else {
-          this.animFrameId = null;
-          this.currentAngle = this.currentAngle % (Math.PI * 2);
-          store.isSpinning = false;
-          SoundFX.playFanfare(store.soundEnabled);
-          this.resolveWinner(pool);
-        }
-      };
-
-      this.animFrameId = requestAnimationFrame(animate);
     },
 
-    resolveWinner(pool) {
-      const winnerIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
-      Alpine.store('kp').winnerStudent = pool[winnerIdx];
+    spinSingleTurn(pool, durationSec) {
+      return new Promise((resolve) => {
+        const store = Alpine.store('kp');
+        if (this.animFrameId) {
+          cancelAnimationFrame(this.animFrameId);
+          this.animFrameId = null;
+        }
+
+        store.isSpinning = true;
+        this.lastTickSliceIndex = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+
+        const durationMs = Math.max(1.5, Math.min(120, Number(durationSec) || 6)) * 1000;
+        const extraSpins = Math.max(4, Math.round(durationSec * 1.4));
+        const randomOffset = Math.random() * Math.PI * 2;
+        const startAngle = this.currentAngle;
+        const targetAngle = startAngle + extraSpins * Math.PI * 2 + randomOffset;
+        const startTime = performance.now();
+
+        const animate = (now) => {
+          if (store.abortMultiSpin) {
+            this.animFrameId = null;
+            store.isSpinning = false;
+            resolve(null);
+            return;
+          }
+
+          const elapsed = now - startTime;
+          const progress = Math.min(elapsed / durationMs, 1);
+          const eased = 1 - Math.pow(1 - progress, 2.2);
+
+          this.currentAngle = startAngle + (targetAngle - startAngle) * eased;
+          this.drawWheel();
+
+          const currentIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+          if (currentIdx !== this.lastTickSliceIndex) {
+            this.lastTickSliceIndex = currentIdx;
+            SoundFX.playTick(store.soundEnabled);
+          }
+
+          if (progress < 1) {
+            this.animFrameId = requestAnimationFrame(animate);
+          } else {
+            this.animFrameId = null;
+            this.currentAngle = this.currentAngle % (Math.PI * 2);
+            store.isSpinning = false;
+            const winnerIdx = this.getSliceIndexAtPointer(this.currentAngle, pool.length);
+            resolve(pool[winnerIdx]);
+          }
+        };
+
+        this.animFrameId = requestAnimationFrame(animate);
+      });
+    },
+
+    async spinWheel() {
+      const store = Alpine.store('kp');
+      const pool = store.wheelPool;
+      if (store.isSpinning || store.isMultiSpinning || pool.length === 0) return;
+
+      SoundFX.ensureContext();
+      store.abortMultiSpin = false;
+      store.winnerStudent = null;
+      store.winnerQuestionNumber = null;
+
+      const winner = await this.spinSingleTurn(pool, store.spinDuration);
+      if (!winner) return;
+
+      if (store.wheelMode === 'question') {
+        store.winnerQuestionNumber = store.pickRandomQuestionNumber();
+      }
+
+      SoundFX.playFanfare(store.soundEnabled);
+      store.winnerStudent = winner;
+    },
+
+    async runMultiPickSequence() {
+      const store = Alpine.store('kp');
+      if (store.isSpinning || store.isMultiSpinning || store.wheelPool.length === 0) return;
+
+      SoundFX.ensureContext();
+      store.abortMultiSpin = false;
+      store.isMultiSpinning = true;
+      store.multiPickResults = [];
+      store.winnerStudent = null;
+
+      const roleLabels = store.getMultiRoleLabels(store.multiPickCount);
+
+      for (let i = 0; i < roleLabels.length; i++) {
+        if (store.abortMultiSpin) break;
+        const currentPool = store.wheelPool;
+        if (currentPool.length === 0) break;
+
+        const chosen = await this.spinSingleTurn(currentPool, store.spinDuration);
+        if (!chosen || store.abortMultiSpin) break;
+
+        store.multiPickResults.push({
+          id: chosen.id,
+          nama: chosen.nama,
+          kelas: chosen.kelas,
+          role: roleLabels[i]
+        });
+
+        if (!store.hiddenIds.includes(chosen.id)) {
+          store.hiddenIds.push(chosen.id);
+        }
+        this.drawWheel();
+        SoundFX.playLand(store.soundEnabled);
+
+        if (i < roleLabels.length - 1 && !store.abortMultiSpin) {
+          await new Promise((r) => setTimeout(r, 650));
+        }
+      }
+
+      store.isMultiSpinning = false;
+      if (!store.abortMultiSpin && store.multiPickResults.length > 0) {
+        SoundFX.playFanfare(store.soundEnabled);
+        store.showToast(`${store.multiPickResults.length} petugas berhasil dipilih!`, 'success');
+      }
     },
 
     hideWinnerFromWheel() {
@@ -1011,8 +1331,11 @@ document.addEventListener('alpine:init', () => {
         cancelAnimationFrame(this.animFrameId);
         this.animFrameId = null;
       }
-      Alpine.store('kp').isSpinning = false;
-      Alpine.store('kp').hiddenIds = [];
+      const store = Alpine.store('kp');
+      store.abortMultiSpin = true;
+      store.isSpinning = false;
+      store.isMultiSpinning = false;
+      store.hiddenIds = [];
       this.drawWheel();
     },
 
